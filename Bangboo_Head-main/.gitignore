@@ -1,0 +1,23 @@
+# Runtime outputs
+recordings/
+outputs/
+generated/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Arduino CLI debug helper files
+debug.cfg
+debug_custom.json
+esp32s3.svd
+
+# Rebuildable ESP32 filesystem image
+spiffs.bin
+
+# Oversized local installers
+mingw64.zip
+
+# OS/editor files
+.DS_Store
+*~
