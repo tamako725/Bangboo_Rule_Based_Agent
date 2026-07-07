@@ -74,6 +74,7 @@ import cv2
 
 import line_b_dev as lb
 from decision_engine import RuleBasedDecisionEngine
+from sim.decision_command_io import write_decision
 
 AUDIO_STATE_FILE_PATH = os.environ.get("BOMBU_AUDIO_STATE_PATH", "bombu_audio_state.json")
 DLINE_STATE_FILE_PATH = os.environ.get("BOMBU_DLINE_STATE_PATH", "bombu_dline_state.json")
@@ -413,6 +414,13 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         decision = decision_engine.update(vision_state, audio_state, touch_state=touch_state,
                                            safety_state=safety_state, physical_state=physical_state,
                                            events=events, now=now)
+
+        # 把决策结果写给Isaac仿真进程(sim/bangboo_head_sim.py)消费；
+        # 没有仿真进程在跑时这个写入也无害(只是一个小JSON文件被反复覆盖)
+        try:
+            write_decision(decision)
+        except OSError:
+            pass
 
         if now - last_state_print_time >= 1.0:
             last_state_print_time = now
