@@ -21,7 +21,7 @@
   连贯动画为主动邀请关注(M1U0I1E1)、低强度接收(M2U0I0E0)、短促确认(M2U0I0E1)、
   温柔回应(M2U0I1E0)。三段式动作按"渐入→循环→渐出"相位状态机播放：
   切入播渐入后无缝进循环；首尾不闭合的循环段自动裁切出闭合周期播放，避免回绕抖动；
-  连贯动画播完整段后保持末帧，切出时直接贝塞尔混合到下一个动作；
+  连贯动画播完整段后自动贝塞尔切回待机；同一个外部动作码保持不变时不会重复触发；
   待机/安静陪伴切到睡觉时使用 5s 入睡过渡，待机 loop 幅度逐渐收小，同时贝塞尔叠加睡觉渐入；
   切出先播完渐出再过渡到下一个动作（渐出期间决策再变以最新为准）；
   SAFETY_OVERRIDE/COMMAND_STOP 跳过渐出立即打断。
@@ -102,7 +102,8 @@ python sim/interactive_driver.py --engine
 
 直接模式按键不需要回车：`1`~`9` 触发已有 BVH 动作，`a/s/d/f` 触发 M 通道典型动作，
 `z/x` 触发安全保护/语音急停，`←/→` 改 M 通道，`e/u/i` 切换 E/U/I 位，
-`0` 回到待机，`h` 重绘帮助，`q` 退出。
+`0` 回到待机，`h` 重绘帮助，`q` 退出。单段连贯动画播完会自动回待机；
+如果要立刻重播同一个单段动作，先切到其他动作码再切回来。
 
 引擎模式按键用于模拟真实感知事件：`a` 有人靠近，`s` 喊邦布，`d` 摸头，
 `p` 夸奖，`!` 跌落，`x` 喊停，`f` 空场，`r` 重置引擎。
@@ -171,7 +172,7 @@ GUI 模式下仿真窗口里会有一个 `Action State` 浮窗（headless 自动
 
 - `Action`：实际正在播放的动作码和英文短名；
 - `Kind`：动作类型（three-part BVH / single BVH / alias / static pose / special）；
-- `Phase`：当前阶段（entry / single-play / hold-last-frame / loop / exit / idle-to-sleep / static）；
+- `Phase`：当前阶段（entry / single-play / loop / exit / idle-to-sleep / static）；
 - `Target`：决策当前要求切换到的目标动作，过渡期间可能不同于 `Action`；
 - `EUI`：决策引擎的 M 通道和 E/U/I 数值，固定码模式显示 `Mode: fixed_code`。
 

@@ -97,7 +97,6 @@ KIND_ASCII = {
 PHASE_ASCII = {
     "渐入": "entry",
     "连贯动画": "single-play",
-    "末帧保持": "hold-last-frame",
     "循环": "loop",
     "渐出": "exit",
     "固定姿态": "static",
@@ -296,13 +295,14 @@ def main():
                 last_playing_phase = motion_lib.phase
                 phase_since = sim_time
             if info_panel is not None and step_count % (DECIMATION * 3) == 0:
+                target_code = motion_lib.target_code or code
                 info_panel.update(
                     motion_lib.active_code,
                     motion_lib.motion_kind_cn(motion_lib.active_code),
                     motion_lib.phase_cn,
                     sim_time - phase_since,
-                    code,
-                    motion_lib.motion_kind_cn(code),
+                    target_code,
+                    motion_lib.motion_kind_cn(target_code),
                     decision,
                 )
 

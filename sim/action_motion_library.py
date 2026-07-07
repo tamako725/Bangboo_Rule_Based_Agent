@@ -10,7 +10,7 @@
     每组动画 = 渐入(entry) + 循环(loop) + 渐出(exit) 三段，相位状态机：
         切入 -> 播一遍渐入 -> 无缝进入循环（资产的段边界帧是连续的）
         循环 -> 在loop段内部裁切出首尾闭合周期播放，避免回绕跳变
-        连贯动画 -> 播完整段后保持末帧，切出时直接贝塞尔混合到下一个动作
+        连贯动画 -> 播完整段后自动贝塞尔切回待机；同一个外部动作码保持不变时不会重复触发
         待机 -> 睡觉 使用5s入睡过渡：待机loop幅度逐步收小，同时用贝塞尔权重叠加睡觉渐入
         切出 -> 先播完渐出，再混合到下一个动作（这段等待里如果决策又变了，
                以最新的目标为准）
@@ -53,6 +53,7 @@ SLEEP_CODE = "M4U0I0E0"
 IDLE_TO_SLEEP_SOURCE_CODES = ("M4U0I0E1", "M4U0I1E1")
 IDLE_TO_SLEEP_SECONDS = 5.0
 IDLE_TO_SLEEP_PHASE = "idle_to_sleep"
+AUTO_IDLE_CODE = "M4U0I0E1"
 
 # 三段式动画资产目录（相对MOTION_DIR）：code -> (目录, 渐入, 循环, 渐出)
 MOTION_GROUPS = {
@@ -78,7 +79,7 @@ MOTION_GROUPS = {
                  "邦布M2-U1-I1-E0渐出动画173~203帧.bvh"),
 }
 
-# 单段连贯动画：code -> (目录, 文件)。播放完整段后保持末帧，不做loop回绕。
+# 单段连贯动画：code -> (目录, 文件)。播放完整段后自动回到待机，不做loop回绕。
 SINGLE_MOTIONS = {
     "M1U0I1E1": ("M1-U0-I1-E1主动邀请关注", "邦布M1-U0-I1-E1动画.bvh"),
     "M2U0I0E0": ("M2-U0-I0-E0低强度接收", "邦布M2-U0-I0-E0动画.bvh"),
@@ -358,6 +359,8 @@ class ActionMotionLibrary:
 
         self._target_code = None      # 决策层最新想要的动作
         self._active_code = None      # 当前正在播放的动作
+        self._input_code = None       # 外部原始动作码，用于识别一次性单动作是否已重新触发
+        self._suppressed_single_code = None
         self._phase = "static"        # entry / single / loop / exit / static / idle_to_sleep
         self._phase_start = 0.0
         self._transition = None
@@ -388,14 +391,16 @@ class ActionMotionLibrary:
         return self._active_code
 
     @property
+    def target_code(self):
+        """动作库当前有效目标码；单动作播完后的同码抑制会把它改为待机。"""
+        return self._target_code
+
+    @property
     def phase(self):
         return self._phase
 
     @property
     def phase_cn(self):
-        motion = self._motions.get(self._active_code)
-        if self._phase == "loop" and motion is not None and motion.is_single:
-            return "末帧保持"
         return self.PHASE_NAMES_CN.get(self._phase, self._phase)
 
     def motion_kind_cn(self, code=None):
@@ -504,6 +509,12 @@ class ActionMotionLibrary:
         self._phase_start = t
         self._transition = None
 
+    def _finish_single_and_return_idle(self, t):
+        self._suppressed_single_code = self._active_code
+        self._target_code = AUTO_IDLE_CODE
+        self._start_action(AUTO_IDLE_CODE, t)
+        return self._phase_output(t)
+
     def _on_new_target(self, t):
         code = self._target_code
         if self._phase == IDLE_TO_SLEEP_PHASE:
@@ -545,7 +556,9 @@ class ActionMotionLibrary:
         if self._phase in ("entry", "single"):
             if dt < motion.entry.duration:
                 return motion.entry.sample(dt)
-            # 渐入/连贯动画播完 -> 进入循环/末帧保持，把溢出时间带过去
+            if self._phase == "single":
+                return self._finish_single_and_return_idle(t)
+            # 渐入播完 -> 进入循环，把溢出时间带过去
             self._phase = "loop"
             self._phase_start = t - (dt - motion.entry.duration)
             dt = t - self._phase_start
@@ -563,10 +576,17 @@ class ActionMotionLibrary:
         return self._phase_output(t)
 
     def get_targets(self, code, t):
-        if code != self._target_code:
-            self._target_code = code
+        if code != self._input_code:
+            self._input_code = code
+            if code != self._suppressed_single_code:
+                self._suppressed_single_code = None
+
+        effective_code = AUTO_IDLE_CODE if code == self._suppressed_single_code else code
+
+        if effective_code != self._target_code:
+            self._target_code = effective_code
             if self._active_code is None:
-                self._start_action(code, t)
+                self._start_action(effective_code, t)
             else:
                 self._on_new_target(t)
 
@@ -599,7 +619,7 @@ if __name__ == "__main__":
               f" + 渐出{m.exit.duration:.2f}s")
     for code in SINGLE_MOTIONS:
         m = lib._motions[code]
-        print(f"  {code}: 连贯动画{m.entry.duration:.2f}s + 末帧保持")
+        print(f"  {code}: 连贯动画{m.entry.duration:.2f}s + 自动回待机")
 
     # 连续性检查：跑一遍覆盖 动画->动画 / 动画->姿态 / 姿态->动画 / 紧急打断 的序列，
     # 目标序列不能瞬移（跳变会是两位数度/步）
@@ -648,6 +668,48 @@ if __name__ == "__main__":
     assert max_loop_boundary_gap < 0.05, "loop回绕边界仍存在位置跳变"
     assert max_step_normal <= anim_baseline + 1.0, "普通切换存在超出动画本身速度的目标跳变"
     assert max_step_urgent <= max(anim_baseline, 12.0), "急停打断存在目标瞬移"
+
+    # 单段连贯动画：播完后自动回待机；外部仍保持同一个动作码时不应反复重播。
+    for single_code in SINGLE_MOTIONS:
+        lib_single = ActionMotionLibrary()
+        single_duration = lib_single._motions[single_code].entry.duration
+        t, prev = 0.0, None
+        max_single_return_step = 0.0
+        saw_auto_idle = False
+        while t < single_duration + 2.0:
+            tg = lib_single.get_targets(single_code, t)
+            if t > single_duration and lib_single.active_code == AUTO_IDLE_CODE:
+                saw_auto_idle = True
+            if prev is not None:
+                max_single_return_step = max(
+                    max_single_return_step,
+                    np.rad2deg(np.abs(tg - prev).max()),
+                )
+            prev = tg.copy()
+            t += dt
+
+        assert saw_auto_idle, f"{single_code} 播完后没有自动回待机"
+        assert lib_single.active_code == AUTO_IDLE_CODE, f"{single_code} 回待机后又被同码重播"
+        assert lib_single._suppressed_single_code == single_code, f"{single_code} 没有进入同码抑制"
+
+        for _ in range(int(1.0 / dt)):
+            lib_single.get_targets(single_code, t)
+            t += dt
+        assert lib_single.active_code == AUTO_IDLE_CODE, f"{single_code} 外部同码保持时被重复触发"
+
+        lib_single.get_targets(AUTO_IDLE_CODE, t)
+        t += dt
+        retriggered = False
+        deadline = t + 1.0
+        while t < deadline:
+            lib_single.get_targets(single_code, t)
+            if lib_single.active_code == single_code and lib_single.phase == "single":
+                retriggered = True
+                break
+            t += dt
+        assert retriggered, f"{single_code} 切走再切回后没有重新触发"
+        print(f"{single_code} 单动作自动回待机: max_step={max_single_return_step:.3f}度/步")
+        assert max_single_return_step <= anim_baseline + 1.0, f"{single_code} 自动回待机存在目标跳变"
 
     # 待机->睡觉：不走普通exit，使用5s入睡过渡。待机loop幅度收小，同时叠加睡觉entry。
     lib_sleep = ActionMotionLibrary()
