@@ -1,6 +1,6 @@
 # Bangboo Head Workspace
 
-这个仓库按机器人头部系统的职责重新整理为资产、输入、输出和触觉传感器四个分区。顶层只保留可部署工程、硬件资料和运行所需资产；临时生成目录、录制输出和调试缓存已移除。
+这个仓库按机器人头部系统的职责整理为资产、输入、输出、触觉传感器和舵机控制工程。顶层只保留可部署工程、硬件资料和运行所需资产；临时生成目录、录制输出和调试缓存已移除。
 
 ## 目录结构
 
@@ -13,6 +13,7 @@
 | `audio_display_output/audio_and_display/` | ESP32-S3 HUB75 眼睛显示、MAX98357 音频输出、离线 MP3 播放 |
 | `audio_display_output/raspberry_pi_rgb_matrix/` | Raspberry Pi HUB75 RGB 点阵输出库 |
 | `tactile_sensors/PressureSensors/` | ESP32-S3 三路压敏电阻数字输入测试 |
+| `servo/` | 德晟 SY 系列串口总线舵机 Python 驱动、CLI 和协议资料 |
 
 ## 部署要求
 
@@ -21,6 +22,7 @@
 - 摄像头/麦克风：`python3`、`python3-opencv`、GStreamer、ALSA 工具、`ffmpeg`。
 - ESP32-S3 输出/触觉：`arduino-cli`、Espressif Arduino core，目标板为 ESP32-S3 N16R8。
 - Raspberry Pi HUB75 输出：Raspberry Pi OS Lite/DietPi、`make`、`g++`，运行显示程序通常需要 `sudo`。
+- 舵机控制：`python3`、`pyserial`、USB-TTL/RS-485 串口适配器和独立舵机电源。
 - URDF 资产：如需查看或仿真，使用 ROS/RViz/Gazebo；作为资产引用时无需部署。
 
 ## 接线总览
@@ -31,6 +33,7 @@
 - ESP32-S3 音频：两块 MAX98357 分别接 `GPIO4~7` 和 `GPIO8~11`，正式使用建议外部 5V 供电并共地。
 - ESP32-S3 触觉：三片压敏电阻跨接 `GPIO4-GPIO5`、`GPIO6-GPIO7`、`GPIO8-GPIO9`，读取端使用内部下拉。
 - Raspberry Pi HUB75：按 `audio_display_output/raspberry_pi_rgb_matrix/wiring.md` 的 regular mapping 接线，点阵屏独立 5V 供电。
+- 舵机：USB-TTL/RS-485 适配器接舵机总线 `TX`、`RX`、`GND`，舵机使用独立电源，串口适配器 GND 与舵机电源 GND 共地。
 
 显示/音频/触觉示例会复用部分 GPIO，它们是独立测试工程，不应在同一块 ESP32-S3 上按默认引脚同时接入。
 
@@ -69,6 +72,14 @@ arduino-cli compile --upload \
   --fqbn 'esp32:esp32:esp32s3:CDCOnBoot=default,FlashSize=16M' \
   --port /dev/ttyACM0 \
   .
+```
+
+德晟串口总线舵机扫描：
+
+```sh
+cd /home/mytheo/project/HEAD/servo
+python3 -m pip install --user pyserial
+python3 servo_cli.py scan --port /dev/ttyUSB0
 ```
 
 每个分区和主要子工程都有独立 README，部署、接线和使用细节以对应目录中的说明为准。

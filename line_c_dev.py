@@ -1,5 +1,5 @@
 """
-线路C - 主文件（C.1 - C.4，Pipeline已打通，阶段性收尾）
+线路C - 主文件（C.1 - C.5，Pipeline已打通，阶段性收尾）
 
 已实现：
     C.1 语音起止检测
@@ -21,6 +21,15 @@
         音乐节拍检测(beat_detected)：librosa.beat.beat_track + 前后窗口一致性
                      (容忍倍频/半频歧义) + onset尖锐度，双判据防误判。
         两者都独立于VAD说话状态机运行(巨响/音乐不属于"说话"范畴)。
+    C.5 语义意图分类(semantic_intent)
+        用bge-small-zh-v1.5做embedding相似度匹配(最近邻检索)，
+        输出12类枚举之一：unknown/greeting/praise/question/command/
+        command_stop/goodbye/comfort_seeking/emotional_disclosure/
+        touch_affection/teasing/environmental_play。
+        方案的核心优点：输出空间结构上就是这12个类别，不需要额外写校验/兜底逻辑，
+        跟command_stop这种直接接safety_state的安全关键类别搭配起来风险更低。
+        这5大类的分组信息(安全直达/行为指令/情绪修饰/环境线索/无信息)只是给
+        decision_engine接入时参考，本文件只负责产出12类标签本身，不做分组路由。
 
 ========== 已知问题清单(阶段性收尾，暂不继续深挖，后续按需回来处理) ==========
 
@@ -43,20 +52,36 @@
        (实际机器人摆放位置、实际背景噪声水平)下充分调优，仅完成了合成数据的
        单元测试验证，真实场景效果需要进一步实测调整。
 
+    5. C.5语义意图分类的ANCHOR_EXAMPLES(每类的锚点例句)和MIN_SIMILARITY_THRESHOLD
+       都是占位版本，例句是按类别语义直觉写的，没有用真实用户语料校准过。
+       另外"question"这一类在之前讨论5大分组时被漏掉了，没有归到"安全直达/
+       行为指令/情绪修饰/环境线索/无信息"这5组里的任何一组——这不影响这次先把
+       12类分类器本身做出来，但接入decision_engine前需要单独确认question该归哪组。
+
 运行方式：
     pip install sounddevice numpy silero-vad torch funasr librosa
+    pip install sentence-transformers modelscope
 
     (如果 pip install sounddevice 报错缺 portaudio，Mac上先
      brew install portaudio 再重试)
 
-    首次运行会自动从ModelScope下载SenseVoice模型权重(几百MB)，下载一次后本地缓存，
+    首次运行会自动从ModelScope下载SenseVoice模型权重(几百MB)和
+    bge-small-zh-v1.5模型权重(约100MB量级)，下载一次后本地缓存，
     之后运行不会重复下载。
 
     python line_c_dev.py
+        跑完整pipeline(需要麦克风、需要联网下载模型)。
+
+    python line_c_dev.py --selftest
+        只跑C.5语义意图分类器的离线逻辑自测(用假编码器，不需要真实模型/麦克风)，
+        只验证最近邻检索+低置信度兜底+空文本处理这部分代码逻辑本身，
+        不验证bge模型的真实语义效果——真实效果需要在能联网下载模型的环境下，
+        用真实说话样本实测校准MIN_SIMILARITY_THRESHOLD。
 
 按 Ctrl+C 退出。
 """
 
+import argparse
 import time
 import queue
 import re
@@ -69,6 +94,8 @@ import torch
 from silero_vad import load_silero_vad
 from funasr import AutoModel
 from funasr.utils.postprocess_utils import rich_transcription_postprocess
+from sentence_transformers import SentenceTransformer
+from modelscope import snapshot_download
 
 # ---------- C.1 配置区 ----------
 SAMPLE_RATE = 16000   # Silero VAD要求的采样率(支持8000/16000)，SenseVoice也支持16kHz输入
@@ -488,6 +515,205 @@ def transcribe_audio(asr_model, audio_segment):
         return "", "unknown"
 
 
+# ---------- C.5 语义意图分类配置区(embedding相似度匹配) ----------
+#
+# 12类枚举，归成5大类，分组依据是"decision_engine应该怎么处理这类intent"，
+# 不是纯语义分类——这样接入decision_engine时，同一组内的intent处理方式是一致的。
+#
+#   安全直达类：command_stop
+#       用户明确要求停止/中断。跳过EUI，直接接safety_state，借用安全打断机制，
+#       不能走慢速追赶。这是12类里唯一一个"分类错了会有安全后果"的类别，
+#       实测阶段要重点验证这一类的召回率(宁可误报也不能漏报)。
+#   行为指令类：command
+#       用户提出具体行为要求("过来""开灯")，不是情绪表达。可能需要影响M判断本身
+#       (比如触发特定的M2子状态)，不是简单查EUI映射表，这块留给decision_engine接入时细化。
+#   情绪修饰类：greeting / praise / comfort_seeking / emotional_disclosure /
+#              touch_affection / teasing / goodbye
+#       表达情感/建立社交连接，不要求具体行为。统一走EUI映射表，贡献EUI target，
+#       跟face_emotion/speech_emotion同一条处理路径。
+#   环境线索类：environmental_play
+#       不是针对机器人的直接意图表达，是"环境里发生了什么"的语义化描述，
+#       性质上更接近loud_noise/beat_detected这类事件信号，可能该走M1的
+#       "环境target"判断，不走情绪修饰类那条路。
+#   无信息类：unknown
+#       分类器判断不出来/置信度不够。不产生任何贡献，纯兜底。
+#
+# 遗留问题：question这一类当时讨论分组时漏掉了，没有归到上面5组里的任何一组，
+# 接入decision_engine前需要单独确认它该归哪组(先猜测大概率也是"情绪修饰类"或者
+# 需要单独处理走LLM问答，不能直接假设)。这次先只把分类器本身做出来，不影响这一步。
+
+INTENT_MODEL_NAME = "BAAI/bge-small-zh-v1.5"
+
+# 每类的锚点例句，都是占位版本(按类别语义直觉写的，没有用真实用户语料校准过)。
+# unknown不在这里面——不存在"典型的unknown句子"这种东西，它是最高相似度低于
+# MIN_SIMILARITY_THRESHOLD时的兜底结果，不是一个真正的锚点类别，见IntentClassifier说明。
+ANCHOR_EXAMPLES = {
+    "greeting": [
+        "你好呀", "嗨", "早上好", "邦布你在吗", "在不在呀",
+    ],
+    "praise": [
+        "你真聪明", "做得真棒", "太厉害了", "好可爱呀", "你真乖",
+    ],
+    "question": [
+        "你叫什么名字", "现在几点了", "你喜欢什么颜色", "今天天气怎么样", "你是谁做的",
+    ],
+    "command": [
+        "过来", "去客厅", "跟我走", "把灯打开", "转个圈",
+    ],
+    "command_stop": [
+        "停下", "别动了", "住手", "停", "不要再动了",
+    ],
+    "goodbye": [
+        "再见", "我走了", "晚安", "拜拜", "先这样吧",
+    ],
+    "comfort_seeking": [
+        "我今天好累", "有点难过", "抱抱我", "陪陪我好不好", "我不太开心",
+    ],
+    "emotional_disclosure": [
+        "今天上班好烦", "跟朋友吵架了", "我升职了", "考试没考好", "今天心情特别好",
+    ],
+    "touch_affection": [
+        "让我摸摸你", "乖，抱一下", "过来让我抱抱", "摸摸头", "亲一下",
+    ],
+    "teasing": [
+        "你是不是傻呀", "笨蛋机器人", "哈哈你好笨", "逗你的啦", "小笨蛋",
+    ],
+    "environmental_play": [
+        "我们来玩游戏吧", "这是什么玩具", "放首歌吧", "一起跳舞好不好", "这个球好好玩",
+    ],
+}
+
+MIN_SIMILARITY_THRESHOLD = 0.55  # 占位，需实测校准：最高相似度低于这个值就判unknown，
+                                  # 不勉强凑一个可能不对的类别(跟C.2/C.3遵循的
+                                  # "低置信度诚实输出unknown"原则一致)
+
+
+def load_intent_model():
+    """
+    加载C.5语义意图分类用的bge-small-zh-v1.5句向量模型。
+    走ModelScope下载(跟C.2用的SenseVoice是同一个平台，国内不用额外配代理)，
+    下载后本地缓存；bge系列官方提供了sentence-transformers兼容的配置文件，
+    下载到本地目录后可以直接用SentenceTransformer加载，不需要手写pooling逻辑。
+    """
+    model_dir = snapshot_download(INTENT_MODEL_NAME)
+    return SentenceTransformer(model_dir)
+
+
+class IntentClassifier:
+    """
+    对应C.5：语义意图分类。
+
+    做法：把ANCHOR_EXAMPLES里所有类别的所有例句都编码成向量，输入文本也编码成向量，
+    找全部锚点例句里跟输入文本最相似(余弦相似度最高)的一条，返回它所属的类别标签
+    (最近邻检索，1-NN)。
+
+    这个方案的关键优点：输出空间结构上就是ANCHOR_EXAMPLES里定义的这些类别，
+    不可能输出集合外的词——对command_stop这种直接接safety_state的类别，
+    这个"结构上就安全"的保证，比生成式(小LLM)方案更重要，不需要额外写输出校验。
+
+    unknown不是一个真正的锚点类别，是最高相似度低于MIN_SIMILARITY_THRESHOLD时
+    的兜底结果，低置信度诚实输出unknown，不勉强凑一个可能不对的类别。
+    """
+
+    def __init__(self, model, anchor_examples=None, min_similarity_threshold=MIN_SIMILARITY_THRESHOLD):
+        """
+        model: 已加载的SentenceTransformer模型(或任何提供
+               .encode(texts, normalize_embeddings=True)接口的对象，
+               自测时可以传入假模型，不需要真实bge权重)
+        anchor_examples: 不传则用模块级的ANCHOR_EXAMPLES；自测时可以传入
+               一个更小的假样本表，跟真实的12类配置解耦，方便单元测试
+        """
+        self.model = model
+        self._min_similarity_threshold = min_similarity_threshold
+        if anchor_examples is None:
+            anchor_examples = ANCHOR_EXAMPLES
+
+        self._labels = []          # 每个锚点例句对应的类别标签，跟_anchor_embeddings按行对齐
+        anchor_texts = []
+        for label, examples in anchor_examples.items():
+            for example in examples:
+                self._labels.append(label)
+                anchor_texts.append(example)
+
+        embeddings = self.model.encode(anchor_texts, normalize_embeddings=True)
+        self._anchor_embeddings = np.array(embeddings)
+
+    def classify(self, text):
+        """
+        返回 (intent_label, confidence)：
+            intent_label: 12类枚举之一(ANCHOR_EXAMPLES里的类别 + "unknown"兜底)
+            confidence: 最相似锚点例句的余弦相似度(0~1)，方便调试/后续校准阈值
+
+        空文本直接返回("unknown", 0.0)，不浪费一次模型推理。
+        """
+        if not text:
+            return "unknown", 0.0
+
+        text_embedding = np.array(self.model.encode([text], normalize_embeddings=True))[0]
+        # 锚点向量和输入向量都已经归一化(normalize_embeddings=True)，
+        # 点积就等于余弦相似度，不需要再手动除以模长
+        similarities = self._anchor_embeddings @ text_embedding
+        best_idx = int(np.argmax(similarities))
+        best_similarity = float(similarities[best_idx])
+
+        if best_similarity < self._min_similarity_threshold:
+            return "unknown", best_similarity
+
+        return self._labels[best_idx], best_similarity
+
+
+def _self_test():
+    """
+    C.5分类器的离线逻辑自测：用一个假编码器验证分类器本身的机制
+    (最近邻检索 + 低置信度兜底 + 空文本处理)，不需要真实bge模型/网络/麦克风。
+
+    注意：这个自测不验证真实语义相似度的质量——那部分依赖真实模型权重和真实
+    说话样本，需要你在能联网下载模型的环境下实测校准MIN_SIMILARITY_THRESHOLD，
+    这里只保证"分类器的检索和兜底逻辑本身没写错"。
+    """
+
+    class _FakeEncoder:
+        """假编码器：忽略真实语义，按预先设定的向量表返回结果，只做纯逻辑单元测试用。"""
+
+        def __init__(self, vector_table, fallback_vector):
+            self._table = vector_table
+            self._fallback_vector = fallback_vector
+
+        def encode(self, texts, normalize_embeddings=True):
+            return [self._table.get(t, self._fallback_vector) for t in texts]
+
+    vec_greeting = [1.0, 0.0]
+    vec_command_stop = [0.0, 1.0]
+    vec_unrelated = [-1.0, 0.0]  # 跟两个锚点的余弦相似度都<=0，必定落入unknown兜底
+
+    fake_anchor_examples = {
+        "greeting": ["你好呀"],
+        "command_stop": ["停下"],
+    }
+    fake_model = _FakeEncoder(
+        vector_table={"你好呀": vec_greeting, "停下": vec_command_stop,
+                      "完全不相关的输入": vec_unrelated},
+        fallback_vector=vec_unrelated,
+    )
+    classifier = IntentClassifier(fake_model, anchor_examples=fake_anchor_examples,
+                                   min_similarity_threshold=0.5)
+
+    label, sim = classifier.classify("你好呀")
+    assert label == "greeting" and sim > 0.99, f"自测失败(精确匹配greeting): {label}, {sim}"
+
+    label, sim = classifier.classify("停下")
+    assert label == "command_stop" and sim > 0.99, f"自测失败(精确匹配command_stop): {label}, {sim}"
+
+    label, sim = classifier.classify("完全不相关的输入")
+    assert label == "unknown", f"自测失败(应落入低置信度兜底): {label}, {sim}"
+
+    label, sim = classifier.classify("")
+    assert label == "unknown" and sim == 0.0, f"自测失败(空文本应直接返回unknown且不调用模型): {label}, {sim}"
+
+    print("IntentClassifier逻辑自测通过：最近邻检索 / 低置信度兜底 / 空文本处理 均正确")
+    print("(用的是假编码器，只验证分类器机制本身，不代表真实bge模型在真实语料上的分类效果)")
+
+
 def main():
     print("加载Silero VAD模型(首次运行可能需要几秒初始化)...")
     vad_model = load_silero_vad()
@@ -496,6 +722,12 @@ def main():
     print("加载SenseVoice ASR模型(首次运行会从ModelScope下载权重，需要联网)...")
     asr_model = load_asr_model()
     print("ASR模型加载完成")
+
+    print("加载bge-small-zh-v1.5语义意图分类模型(首次运行会从ModelScope下载权重，需要联网)...")
+    intent_model = load_intent_model()
+    intent_classifier = IntentClassifier(intent_model)
+    print(f"语义意图分类模型加载完成，共{len(ANCHOR_EXAMPLES)}个类别、"
+          f"{sum(len(v) for v in ANCHOR_EXAMPLES.values())}条锚点例句")
 
     print(f"帧大小: {FRAME_SIZE}样本 (~{FRAME_DURATION_MS:.1f}ms)  "
           f"起点确认: {SPEECH_START_CONFIRM_FRAMES}帧  "
@@ -578,6 +810,11 @@ def main():
                         keyword = detect_keyword(asr_text)
                         if keyword != "none":
                             print(f"    [C.3] 检测到关键词: {keyword}")
+
+                        # ---------- C.5：语义意图分类 ----------
+                        intent_label, intent_confidence = intent_classifier.classify(asr_text)
+                        print(f"    [C.5] semantic_intent={intent_label}  "
+                              f"(相似度={intent_confidence:.2f})")
                     else:
                         print(f"    [ASR] (空/识别失败/片段太短)")
 
@@ -593,4 +830,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="邦布线路C：语音感知pipeline")
+    parser.add_argument("--selftest", action="store_true",
+                         help="只跑C.5语义意图分类器的离线逻辑自测(假编码器，不需要真实模型/麦克风)")
+    args = parser.parse_args()
+
+    if args.selftest:
+        _self_test()
+    else:
+        main()
