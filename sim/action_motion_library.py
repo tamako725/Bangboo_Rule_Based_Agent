@@ -1,49 +1,116 @@
 """
 动作库：把 decision_engine 输出的 action_code 映射成7关节目标轨迹（纯numpy，无Isaac依赖）。
 
-当前阶段策略（与联调目标匹配，动画资产就绪后逐个替换）：
-    - "M4U0I1E1"(安静陪伴)/"M4U0I0E1"(待机)：播放待机BVH循环（唯一已有的真实动画）。
-    - 其余 30 种动作母型 + SAFETY_OVERRIDE + COMMAND_STOP：固定姿态。
-      姿态不是随便拍的，按 M/E/U/I 语义规则生成（见 _generate_pose），保证：
-        * 不同动作码的姿态可区分（重点是切换时肉眼能看出"切了"）；
-        * 语义方向合理（U=不安则缩头耳朵后压，E=高唤醒则耳朵竖起，等等）；
-      并提供 POSE_OVERRIDES 覆盖表，想精调哪个动作直接在表里写7个角度即可。
-    - 动作切换：get_targets() 内部做余弦缓动混合（默认0.4秒），
-      从"切换瞬间的当前目标"平滑过渡到新动作的目标——这就是要观察的切换自然度所在。
-      SAFETY_OVERRIDE/COMMAND_STOP 用更短的混合时间(0.15s)，体现"立即打断"的语义。
+动画接入（assets/motion/动画/ 下的9个动作资产，全部已接入）：
+    三段式：M4U0I0E1 待机       M4U0I0E0 犯困睡觉    M2U0I1E1 开心撒娇热烈欢迎
+           M2U1I0E1 受惊生气抗议  M2U1I1E0 戒备偷看
+    连贯动画：M1U0I1E1 主动邀请关注  M2U0I0E0 低强度接收
+             M2U0I0E1 短促确认      M2U0I1E0 温柔回应
+    M4U0I1E1(安静陪伴) 复用待机动画（M4空闲随机切换会在这几个码之间轮换）。
+    每组动画 = 渐入(entry) + 循环(loop) + 渐出(exit) 三段，相位状态机：
+        切入 -> 播一遍渐入 -> 无缝进入循环（资产的段边界帧是连续的）
+        循环 -> 在loop段内部裁切出首尾闭合周期播放，避免回绕跳变
+        连贯动画 -> 播完整段后保持末帧，切出时直接贝塞尔混合到下一个动作
+        待机 -> 睡觉 使用5s入睡过渡：待机loop幅度逐步收小，同时用贝塞尔权重叠加睡觉渐入
+        切出 -> 先播完渐出，再混合到下一个动作（这段等待里如果决策又变了，
+               以最新的目标为准）
+        SAFETY_OVERRIDE/COMMAND_STOP 是打断语义，跳过渐出立即切换(0.15s快速混合)
+    所有BVH段的相对旋转都以"待机渐入第0帧"为全局静止基准（循环/渐出段的
+    第0帧在动作中段，不能各用各的，见bvh_motion.load_reference）。
+
+其余 22 种动作母型 + 2个特殊通道：固定姿态占位，按 M/E/U/I 语义规则生成
+（见 _generate_pose），POSE_OVERRIDES 可逐个精调。有新动画资产后往
+MOTION_GROUPS 或 SINGLE_MOTIONS 里加一个条目即可接入。
+
+切换混合：任何切换都从"切换瞬间正在输出的目标"做三次贝塞尔缓动到新目标
+（默认0.4s，紧急通道0.15s），保证目标序列无跳变；entry->loop 通常
+靠资产本身的帧连续性衔接，若loop裁切起点不在原始第0帧则加0.15s短混合。
 
 自检：python sim/action_motion_library.py
 """
 
+import os
+
 import numpy as np
 
 try:
-    from sim.bvh_motion import JOINT_NAMES, JOINT_LIMITS, load_idle_motion
+    from sim.bvh_motion import (JOINT_NAMES, JOINT_LIMITS, JOINT_NEUTRAL, NEUTRAL_POSE,
+                                MOTION_DIR, REFERENCE_BVH, load_bvh_motion, load_reference)
 except ImportError:
-    from bvh_motion import JOINT_NAMES, JOINT_LIMITS, load_idle_motion
-
-# 用BVH循环播放的动作码（其余用固定姿态）
-BVH_LOOP_CODES = ("M4U0I0E1", "M4U0I1E1")
+    from bvh_motion import (JOINT_NAMES, JOINT_LIMITS, JOINT_NEUTRAL, NEUTRAL_POSE,
+                            MOTION_DIR, REFERENCE_BVH, load_bvh_motion, load_reference)
 
 DEFAULT_BLEND_SECONDS = 0.4
 URGENT_BLEND_SECONDS = 0.15
 URGENT_CODES = ("SAFETY_OVERRIDE", "COMMAND_STOP")
+LOOP_CROP_SEAM_THRESHOLD_DEG = 0.05
+LOOP_CROP_MIN_SECONDS = 0.8
+LOOP_ENTRY_BLEND_THRESHOLD_DEG = 0.5
+LOOP_ENTRY_BLEND_SECONDS = 0.15
+BLEND_BEZIER_P1 = 0.0
+BLEND_BEZIER_P2 = 1.0
+SLEEP_CODE = "M4U0I0E0"
+IDLE_TO_SLEEP_SOURCE_CODES = ("M4U0I0E1", "M4U0I1E1")
+IDLE_TO_SLEEP_SECONDS = 5.0
+IDLE_TO_SLEEP_PHASE = "idle_to_sleep"
 
-# 想精调某个动作的姿态，在这里加条目（角度制，JOINT_NAMES顺序：
-# base_pitch, pitch_roll, roll_yaw, L耳pitch, L耳roll, R耳pitch, R耳roll）
+# 三段式动画资产目录（相对MOTION_DIR）：code -> (目录, 渐入, 循环, 渐出)
+MOTION_GROUPS = {
+    "M4U0I0E1": ("M4-U0-I0-E1 常态待机循环",
+                 "邦布M4-U0-I0-E1待机渐入状态0~5帧.bvh",
+                 "邦布M4-U0-I0-E1待机循环状态5~117帧.bvh",
+                 "邦布M4-U0-I0-E1待机渐出状态117~122帧.bvh"),
+    "M4U0I0E0": ("M4-U0-I0-E0犯困睡觉",
+                 "邦布M4-I0-U0-E0动画0~108帧.bvh",
+                 "邦布M4-I0-U0-E0动画108~296帧.bvh",
+                 "邦布M4-I0-U0-E0动画296~355帧.bvh"),
+    "M2U0I1E1": ("M2-U0-I1-E1开心撒娇、热烈欢迎",
+                 "邦布M2-U0-I1-E1动画0~20帧.bvh",
+                 "邦布M2-U0-I1-E1动画20~72帧.bvh",
+                 "邦布M2-U0-I1-E1动画72~91帧.bvh"),
+    "M2U1I0E1": ("M2-U1-I0-E1受到惊吓、生气抗议",
+                 "邦布M2-U1-I0-E1渐入动画0~50帧.bvh",
+                 "邦布M2-U1-I0-E1循环动画50~86帧.bvh",
+                 "邦布M2-U1-I0-E1渐出动画86~115帧.bvh"),
+    "M2U1I1E0": ("M2-U1-I1-E0戒备偷看",
+                 "邦布M2-U1-I1-E0渐入动画0~113帧.bvh",
+                 "邦布M2-U1-I1-E0循环动画113~173帧.bvh",
+                 "邦布M2-U1-I1-E0渐出动画173~203帧.bvh"),
+}
+
+# 单段连贯动画：code -> (目录, 文件)。播放完整段后保持末帧，不做loop回绕。
+SINGLE_MOTIONS = {
+    "M1U0I1E1": ("M1-U0-I1-E1主动邀请关注", "邦布M1-U0-I1-E1动画.bvh"),
+    "M2U0I0E0": ("M2-U0-I0-E0低强度接收", "邦布M2-U0-I0-E0动画.bvh"),
+    "M2U0I0E1": ("M2-U0-I0-E1短促确认", "邦布M2-U0-I0-E1动画.bvh"),
+    "M2U0I1E0": ("M2-U0-I1-E0温柔回应", "邦布M2-U0-I1-E0动画.bvh"),
+}
+
+# 没有专属动画、复用其他组动画的动作码
+MOTION_ALIASES = {
+    "M4U0I1E1": "M4U0I0E1",  # 安静陪伴 -> 待机动画
+}
+
+# 姿态用5个"语义角度"描述（度）：[头pitch, 头roll, 头yaw, 耳pitch, 耳roll]
+# 头部三项就是脖子关节角(中性位=0)；耳朵两项是基于URDF零位的左耳语义偏移，
+# ±45度对应当前方向的可用限位余量，右耳自动按镜像限位取反。
+# 想精调某个动作，在这里加条目。
 POSE_OVERRIDES = {
     # 安全事件：头回中低下，耳朵完全垂下（"瘫软保护"姿态）
-    "SAFETY_OVERRIDE": [20.0, 0.0, 0.0, -40.0, -20.0, 40.0, 20.0],
+    "SAFETY_OVERRIDE": [20.0, 0.0, 0.0, -45.0, -20.0],
     # 语音喊停：立正回中，耳朵竖直（"收到指令"姿态）
-    "COMMAND_STOP": [0.0, 0.0, 0.0, 25.0, 10.0, -25.0, -10.0],
-    # 睡觉：头垂到底，耳朵耷拉
-    "M4U0I0E0": [26.0, 0.0, 0.0, -45.0, -22.0, 45.0, 22.0],
+    "COMMAND_STOP": [0.0, 0.0, 0.0, 25.0, 10.0],
 }
+
+# 耳朵语义方向的全局符号：+1表示"语义正=关节角在中性位以上(朝限位upper)"。
+# 仿真里如果发现"竖起/垂下"整体反了，把它改成-1即可。
+EAR_POSE_SIGN = 1.0
+EAR_SEMANTIC_FULL_DEG = 45.0  # 语义耳朵角度±45度 <-> 当前方向可用限位余量满幅
 
 
 def _generate_pose(code):
     """
-    按 M/E/U/I 语义生成一个固定姿态（度）。
+    按 M/E/U/I 语义生成一个固定姿态（5个语义角度，度，见POSE_OVERRIDES注释）。
     规则（每一项都能在切换时产生可见差异）：
         M通道 -> 头部基调:
             M1(环境探索): 头微抬+侧转(找东西的样子)
@@ -89,8 +156,7 @@ def _generate_pose(code):
     if u:
         ear_pitch -= 25.0
 
-    # 只给出左耳语义角度，右耳在_build_pose_table里按镜像限位取反
-    return [pitch, roll, yaw, ear_pitch, ear_roll, ear_pitch, ear_roll]
+    return [pitch, roll, yaw, ear_pitch, ear_roll]
 
 
 def _all_action_codes():
@@ -103,18 +169,177 @@ def _all_action_codes():
     return codes + list(URGENT_CODES)
 
 
+def _semantic_to_joints(deg5):
+    """5个语义角度(度) -> 7个关节角(弧度)。
+    耳朵：URDF零位 + 语义偏移按当前方向可用限位余量缩放，右耳=-左耳。"""
+    head = np.deg2rad(np.array(deg5[:3], dtype=np.float64))
+    ear_pitch_frac = EAR_POSE_SIGN * deg5[3] / EAR_SEMANTIC_FULL_DEG
+    ear_roll_frac = EAR_POSE_SIGN * deg5[4] / EAR_SEMANTIC_FULL_DEG
+
+    joints = np.zeros(len(JOINT_NAMES))
+    joints[:3] = head
+    for idx, name, frac, mirror in (
+        (3, "leftear_pitch_link", ear_pitch_frac, 1.0),
+        (4, "leftear_roll_link", ear_roll_frac, 1.0),
+        (5, "rightear_pitch_link", ear_pitch_frac, -1.0),
+        (6, "rightear_roll_link", ear_roll_frac, -1.0),
+    ):
+        lo, hi = JOINT_LIMITS[name]
+        neutral = JOINT_NEUTRAL[name]
+        signed_frac = mirror * frac
+        span = (hi - neutral) if signed_frac >= 0.0 else (neutral - lo)
+        joints[idx] = neutral + signed_frac * span
+    return joints
+
+
+def _bezier_blend_alpha(u):
+    """三次贝塞尔权重，P0=0, P1=0, P2=1, P3=1。"""
+    u = min(max(float(u), 0.0), 1.0)
+    omt = 1.0 - u
+    return (3.0 * omt * omt * u * BLEND_BEZIER_P1
+            + 3.0 * omt * u * u * BLEND_BEZIER_P2
+            + u * u * u)
+
+
 def _build_pose_table():
     lowers = np.array([JOINT_LIMITS[nm][0] for nm in JOINT_NAMES])
     uppers = np.array([JOINT_LIMITS[nm][1] for nm in JOINT_NAMES])
     table = {}
     for code in _all_action_codes():
-        deg = POSE_OVERRIDES.get(code) or _generate_pose(code)
-        rad = np.deg2rad(np.array(deg, dtype=np.float64))
-        # 左右耳镜像修正：_generate_pose给出的是"左耳语义角度"，右耳按镜像限位取反
-        rad[5] = -rad[3] if code not in POSE_OVERRIDES else rad[5]
-        rad[6] = -rad[4] if code not in POSE_OVERRIDES else rad[6]
-        table[code] = np.clip(rad, lowers, uppers)
+        deg5 = POSE_OVERRIDES.get(code) or _generate_pose(code)
+        table[code] = np.clip(_semantic_to_joints(deg5), lowers, uppers)
     return table
+
+
+class _Segment:
+    """一段BVH轨迹，支持按时刻采样(帧间线性插值)"""
+
+    def __init__(self, motion):
+        self.frames = motion["targets"]     # (N,7)
+        self.fps = motion["fps"]
+        self.n = self.frames.shape[0]
+        self.duration = motion["duration"]
+        self.source_loop_seam_deg = 0.0
+        self.loop_crop_start = 0
+        self.loop_crop_end = max(0, self.n - 1)
+        self.loop_seam_deg = 0.0
+        self.loop_period = self.duration
+        if self.n > 1:
+            self.source_loop_seam_deg = self._seam_deg(0, self.n - 1)
+            self.loop_crop_start, self.loop_crop_end, self.loop_seam_deg = self._find_loop_crop()
+            self.loop_period = (self.loop_crop_end - self.loop_crop_start) / self.fps
+        if self.loop_crop_end > self.loop_crop_start:
+            loop_frames = self.frames[self.loop_crop_start:self.loop_crop_end]
+        else:
+            loop_frames = self.frames[self.loop_crop_start:self.loop_crop_start + 1]
+        self.loop_center = loop_frames.mean(axis=0)
+
+    @property
+    def uses_loop_crop(self):
+        return self.loop_crop_start != 0 or self.loop_crop_end != self.n - 1
+
+    def _seam_deg(self, i, j):
+        return float(np.rad2deg(np.abs(self.frames[j] - self.frames[i]).max()))
+
+    def _find_loop_crop(self):
+        if self.n <= 1:
+            return 0, 0, 0.0
+        full = (0, self.n - 1, self.source_loop_seam_deg)
+        if self.source_loop_seam_deg <= LOOP_CROP_SEAM_THRESHOLD_DEG:
+            return full
+
+        min_sep = min(self.n - 1, max(2, int(LOOP_CROP_MIN_SECONDS * self.fps)))
+        candidates = []
+        for start in range(0, self.n - 1):
+            for end in range(start + min_sep, self.n):
+                seam = self._seam_deg(start, end)
+                if seam <= LOOP_CROP_SEAM_THRESHOLD_DEG:
+                    candidates.append((-(end - start), start, seam, end))
+        if candidates:
+            neg_len, start, seam, end = min(candidates)
+            return start, end, seam
+
+        best = None
+        for start in range(0, self.n - 1):
+            for end in range(start + min_sep, self.n):
+                seam = self._seam_deg(start, end)
+                key = (seam, -(end - start), start, end)
+                if best is None or key < best:
+                    best = key
+        if best is None:
+            return full
+        seam, neg_len, start, end = best
+        return start, end, seam
+
+    def _sample_pos(self, pos):
+        if self.n <= 1:
+            return self.frames[0]
+        pos = min(max(pos, 0.0), self.n - 1)
+        f0 = int(pos)
+        f1 = min(f0 + 1, self.n - 1)
+        alpha = pos - f0
+        return (1 - alpha) * self.frames[f0] + alpha * self.frames[f1]
+
+    def sample(self, t, loop=False):
+        if self.n <= 1:
+            return self.frames[0]
+
+        pos = t * self.fps
+        if not loop:
+            return self._sample_pos(pos)
+
+        period_frames = self.loop_crop_end - self.loop_crop_start
+        if period_frames <= 0:
+            return self.frames[self.loop_crop_start]
+        pos = self.loop_crop_start + (pos % period_frames)
+        return self._sample_pos(pos)
+
+
+class _AnimatedMotion:
+    def __init__(self, entry, loop, exit_, kind="loop", has_exit=True):
+        self.entry = _Segment(entry)
+        self.loop = _Segment(loop)
+        self.exit = _Segment(exit_)
+        self.kind = kind
+        self.has_exit = has_exit
+        self.entry_loop_gap_deg = float(
+            np.rad2deg(np.abs(self.loop.sample(0.0, loop=True) - self.entry.frames[-1]).max())
+        )
+        self.needs_entry_loop_blend = self.entry_loop_gap_deg > LOOP_ENTRY_BLEND_THRESHOLD_DEG
+
+    @property
+    def is_single(self):
+        return self.kind == "single"
+
+    @classmethod
+    def single(cls, motion):
+        hold = {
+            "targets": motion["targets"][-1:].copy(),
+            "fps": motion["fps"],
+            "duration": 0.0,
+            "clipped_frames": 0,
+        }
+        return cls(motion, hold, hold, kind="single", has_exit=False)
+
+
+def _load_motion_groups():
+    ref = load_reference(REFERENCE_BVH)
+    motions = {}
+    for code, (folder, entry_f, loop_f, exit_f) in MOTION_GROUPS.items():
+        base = os.path.join(MOTION_DIR, folder)
+        motions[code] = _AnimatedMotion(
+            load_bvh_motion(os.path.join(base, entry_f), reference=ref),
+            load_bvh_motion(os.path.join(base, loop_f), reference=ref),
+            load_bvh_motion(os.path.join(base, exit_f), reference=ref),
+        )
+    for code, (folder, file_name) in SINGLE_MOTIONS.items():
+        base = os.path.join(MOTION_DIR, folder)
+        motions[code] = _AnimatedMotion.single(
+            load_bvh_motion(os.path.join(base, file_name), reference=ref)
+        )
+    for alias, target in MOTION_ALIASES.items():
+        motions[alias] = motions[target]
+    return motions
 
 
 class ActionMotionLibrary:
@@ -122,55 +347,235 @@ class ActionMotionLibrary:
     用法（仿真主循环里每步调用）：
         lib = ActionMotionLibrary()
         targets = lib.get_targets(action_code, t)   # t=仿真时刻(秒)，返回(7,)弧度
-    切换检测/混合在内部完成，调用方只需要持续传当前决策的action_code。
+    切换检测、渐入/循环/渐出相位、混合全部在内部完成，
+    调用方只需要持续传当前决策的action_code。
     """
 
     def __init__(self, blend_seconds=DEFAULT_BLEND_SECONDS):
-        idle = load_idle_motion()
-        self._idle_frames = idle["targets"]        # (N,7)
-        self._idle_fps = idle["fps"]
-        self._idle_n = self._idle_frames.shape[0]
-
+        self._motions = _load_motion_groups()
         self._pose_table = _build_pose_table()
         self._blend_seconds = blend_seconds
 
-        self._current_code = None
-        self._code_started_at = 0.0
-        self._blend_from = np.zeros(len(JOINT_NAMES))
-        self._last_targets = np.zeros(len(JOINT_NAMES))
+        self._target_code = None      # 决策层最新想要的动作
+        self._active_code = None      # 当前正在播放的动作
+        self._phase = "static"        # entry / single / loop / exit / static / idle_to_sleep
+        self._phase_start = 0.0
+        self._transition = None
+
+        self._blend_from = NEUTRAL_POSE.copy()
+        self._blend_start = -1e9
+        self._blend_dur = blend_seconds
+        self._last_targets = NEUTRAL_POSE.copy()
 
     def known_codes(self):
         return sorted(self._pose_table.keys())
 
-    def _raw_targets(self, code, t_in_action):
-        """不含混合的动作本体目标"""
-        if code in BVH_LOOP_CODES:
-            # 循环播放BVH，线性插值到任意时刻
-            frame_pos = (t_in_action * self._idle_fps) % self._idle_n
-            f0 = int(frame_pos) % self._idle_n
-            f1 = (f0 + 1) % self._idle_n
-            alpha = frame_pos - int(frame_pos)
-            return (1 - alpha) * self._idle_frames[f0] + alpha * self._idle_frames[f1]
-        pose = self._pose_table.get(code)
-        if pose is None:
-            # 未知编码兜底：回中立位
-            return np.zeros(len(JOINT_NAMES))
-        return pose
+    def animated_codes(self):
+        return sorted(self._motions.keys())
+
+    PHASE_NAMES_CN = {
+        "entry": "渐入",
+        "single": "连贯动画",
+        "loop": "循环",
+        "exit": "渐出",
+        "static": "固定姿态",
+        IDLE_TO_SLEEP_PHASE: "入睡过渡",
+    }
+
+    @property
+    def active_code(self):
+        """当前实际播放的动作码(渐出期间与决策下发的目标码可能不同)"""
+        return self._active_code
+
+    @property
+    def phase(self):
+        return self._phase
+
+    @property
+    def phase_cn(self):
+        motion = self._motions.get(self._active_code)
+        if self._phase == "loop" and motion is not None and motion.is_single:
+            return "末帧保持"
+        return self.PHASE_NAMES_CN.get(self._phase, self._phase)
+
+    def motion_kind_cn(self, code=None):
+        code = self._active_code if code is None else code
+        if code is None:
+            return "未开始"
+        if code in URGENT_CODES:
+            return "特殊通道"
+        if code in MOTION_ALIASES:
+            return "复用三段式动画"
+        motion = self._motions.get(code)
+        if motion is None:
+            return "固定姿态"
+        return "连贯动画" if motion.is_single else "三段式动画"
+
+    # ---------- 相位/切换控制 ----------
+
+    def _begin_blend(self, t, duration):
+        self._blend_from = self._last_targets.copy()
+        self._blend_start = t
+        self._blend_dur = duration
+
+    def _sample_motion_elapsed(self, code, phase, elapsed):
+        motion = self._motions[code]
+        elapsed = max(elapsed, 0.0)
+        if phase in ("entry", "single"):
+            if elapsed < motion.entry.duration:
+                return motion.entry.sample(elapsed)
+            return motion.loop.sample(elapsed - motion.entry.duration, loop=True)
+        if phase == "exit":
+            if elapsed < motion.exit.duration:
+                return motion.exit.sample(elapsed)
+            return motion.exit.frames[-1]
+        return motion.loop.sample(elapsed, loop=True)
+
+    def _begin_idle_to_sleep(self, t):
+        self._transition = {
+            "from_code": self._active_code,
+            "from_phase": self._phase,
+            "from_elapsed": max(t - self._phase_start, 0.0),
+            "start": t,
+            "duration": IDLE_TO_SLEEP_SECONDS,
+        }
+        self._phase = IDLE_TO_SLEEP_PHASE
+        self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
+
+    def _cancel_idle_to_sleep(self, t, code):
+        transition = self._transition
+        self._transition = None
+        if code == transition["from_code"]:
+            source_elapsed = transition["from_elapsed"] + max(t - transition["start"], 0.0)
+            self._active_code = code
+            self._phase = "loop"
+            self._phase_start = t - source_elapsed
+            self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
+            return
+        if code in URGENT_CODES:
+            self._start_action(code, t)
+            return
+        self._begin_blend(t, URGENT_BLEND_SECONDS)
+        self._phase = "exit"
+        self._phase_start = t
+
+    def _finish_idle_to_sleep(self, t):
+        self._transition = None
+        self._active_code = SLEEP_CODE
+        self._phase = "loop"
+        self._phase_start = t
+        motion = self._motions[SLEEP_CODE]
+        if motion.needs_entry_loop_blend:
+            self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
+        return motion.loop.sample(0.0, loop=True)
+
+    def _idle_to_sleep_output(self, t):
+        transition = self._transition
+        dt = max(t - transition["start"], 0.0)
+        duration = transition["duration"]
+        if dt >= duration:
+            return self._finish_idle_to_sleep(t)
+
+        u = dt / duration
+        alpha = _bezier_blend_alpha(u)
+
+        source_code = transition["from_code"]
+        source_motion = self._motions[source_code]
+        source_elapsed = transition["from_elapsed"] + dt
+        idle_sample = self._sample_motion_elapsed(source_code, transition["from_phase"], source_elapsed)
+        idle_quiet = source_motion.loop.loop_center + (1.0 - alpha) * (
+            idle_sample - source_motion.loop.loop_center
+        )
+
+        sleep_motion = self._motions[SLEEP_CODE]
+        sleep_entry_t = u * sleep_motion.entry.duration
+        sleep_entry = sleep_motion.entry.sample(sleep_entry_t)
+        return (1.0 - alpha) * idle_quiet + alpha * sleep_entry
+
+    def _start_action(self, code, t):
+        blend = URGENT_BLEND_SECONDS if code in URGENT_CODES else self._blend_seconds
+        self._begin_blend(t, blend)
+        self._active_code = code
+        motion = self._motions.get(code)
+        if motion is None:
+            self._phase = "static"
+        else:
+            self._phase = "single" if motion.is_single else "entry"
+        self._phase_start = t
+        self._transition = None
+
+    def _on_new_target(self, t):
+        code = self._target_code
+        if self._phase == IDLE_TO_SLEEP_PHASE:
+            if code == SLEEP_CODE:
+                return
+            self._cancel_idle_to_sleep(t, code)
+            return
+        if code == self._active_code:
+            if self._phase == "exit":
+                # 渐出到一半决策又变回来了：取消渐出，重新渐入
+                self._start_action(code, t)
+            return
+        if self._phase == "exit":
+            return  # 已在渐出，播完后会切到最新的_target_code
+        motion = self._motions.get(self._active_code)
+        if motion is not None and code not in URGENT_CODES and motion.has_exit:
+            if self._active_code in IDLE_TO_SLEEP_SOURCE_CODES and code == SLEEP_CODE:
+                self._begin_idle_to_sleep(t)
+                return
+            # 当前动作有渐出段：先播完渐出再切换。
+            # 渐出从头播，而循环可能停在任意相位，接缝用短混合抹平
+            self._begin_blend(t, URGENT_BLEND_SECONDS)
+            self._phase = "exit"
+            self._phase_start = t
+        else:
+            self._start_action(code, t)
+
+    def _phase_output(self, t):
+        if self._phase == "static":
+            pose = self._pose_table.get(self._active_code)
+            return pose if pose is not None else NEUTRAL_POSE.copy()
+
+        if self._phase == IDLE_TO_SLEEP_PHASE:
+            return self._idle_to_sleep_output(t)
+
+        motion = self._motions[self._active_code]
+        dt = t - self._phase_start
+
+        if self._phase in ("entry", "single"):
+            if dt < motion.entry.duration:
+                return motion.entry.sample(dt)
+            # 渐入/连贯动画播完 -> 进入循环/末帧保持，把溢出时间带过去
+            self._phase = "loop"
+            self._phase_start = t - (dt - motion.entry.duration)
+            dt = t - self._phase_start
+            if motion.needs_entry_loop_blend and not motion.is_single:
+                self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
+
+        if self._phase == "loop":
+            return motion.loop.sample(dt, loop=True)
+
+        # exit相位
+        if dt < motion.exit.duration:
+            return motion.exit.sample(dt)
+        # 渐出播完 -> 正式切到最新目标
+        self._start_action(self._target_code, t)
+        return self._phase_output(t)
 
     def get_targets(self, code, t):
-        if code != self._current_code:
-            # 从"切换瞬间正在输出的目标"起步混合，保证无跳变
-            self._blend_from = self._last_targets.copy()
-            self._current_code = code
-            self._code_started_at = t
+        if code != self._target_code:
+            self._target_code = code
+            if self._active_code is None:
+                self._start_action(code, t)
+            else:
+                self._on_new_target(t)
 
-        t_in_action = t - self._code_started_at
-        raw = self._raw_targets(code, t_in_action)
+        raw = self._phase_output(t)
 
-        blend_time = URGENT_BLEND_SECONDS if code in URGENT_CODES else self._blend_seconds
-        if t_in_action < blend_time:
-            # 余弦缓动：0->1，一阶导数在两端为0，视觉上起停柔和
-            alpha = 0.5 - 0.5 * np.cos(np.pi * t_in_action / blend_time)
+        # 切换/接缝混合：三次贝塞尔缓动，一阶导数在两端为0，起停柔和
+        bt = t - self._blend_start
+        if 0.0 <= bt < self._blend_dur:
+            alpha = _bezier_blend_alpha(bt / self._blend_dur)
             targets = (1 - alpha) * self._blend_from + alpha * raw
         else:
             targets = raw
@@ -181,33 +586,103 @@ class ActionMotionLibrary:
 
 if __name__ == "__main__":
     lib = ActionMotionLibrary()
-    codes = lib.known_codes()
-    print(f"动作码总数: {len(codes)} (32母型+2特殊通道)")
+    print(f"动作码总数: {len(lib.known_codes())} (32母型+2特殊通道)")
+    print(f"已接入动画的动作码: {lib.animated_codes()}")
+    for code in MOTION_GROUPS:
+        m = lib._motions[code]
+        loop_mode = "crop" if m.loop.uses_loop_crop else "full"
+        print(f"  {code}: 渐入{m.entry.duration:.2f}s + 循环{m.loop.duration:.2f}s"
+              f"({loop_mode}, frames={m.loop.loop_crop_start}->{m.loop.loop_crop_end}, "
+              f"source_seam={m.loop.source_loop_seam_deg:.2f}deg, "
+              f"crop_seam={m.loop.loop_seam_deg:.2f}deg, period={m.loop.loop_period:.2f}s, "
+              f"entry_gap={m.entry_loop_gap_deg:.2f}deg)"
+              f" + 渐出{m.exit.duration:.2f}s")
+    for code in SINGLE_MOTIONS:
+        m = lib._motions[code]
+        print(f"  {code}: 连贯动画{m.entry.duration:.2f}s + 末帧保持")
 
-    # 姿态区分度检查：任意两个固定姿态之间至少有一个关节差>3度
-    table = _build_pose_table()
-    static_codes = [c for c in codes if c not in BVH_LOOP_CODES]
-    min_dist, worst = 1e9, None
-    for a in range(len(static_codes)):
-        for b in range(a + 1, len(static_codes)):
-            d = np.rad2deg(np.abs(table[static_codes[a]] - table[static_codes[b]]).max())
-            if d < min_dist:
-                min_dist, worst = d, (static_codes[a], static_codes[b])
-    print(f"固定姿态最小区分度: {min_dist:.1f}度  最接近的一对: {worst}")
-
-    # 混合连续性检查：模拟 待机->M2 切换，目标序列不能有突跳
+    # 连续性检查：跑一遍覆盖 动画->动画 / 动画->姿态 / 姿态->动画 / 紧急打断 的序列，
+    # 目标序列不能瞬移（跳变会是两位数度/步）
     dt = 1 / 120.0
+    sequence = [(0.0, "M4U0I0E1"), (6.0, "M2U0I1E1"), (12.0, "M1U0I1E1"),
+                (16.0, "M2U1I0E1"), (22.0, "SAFETY_OVERRIDE"), (25.0, "M4U0I0E0")]
     t, prev = 0.0, None
-    max_step_deg = 0.0
-    for step in range(int(3.0 / dt)):
-        code = "M4U0I0E1" if t < 1.0 else "M2U0I1E1"
+    max_step_normal, max_step_urgent = 0.0, 0.0
+    seen_phases = set()
+    while t < 32.0:
+        code = [c for start, c in sequence if t >= start][-1]
         tg = lib.get_targets(code, t)
+        seen_phases.add(lib._phase)
         if prev is not None:
-            max_step_deg = max(max_step_deg, np.rad2deg(np.abs(tg - prev).max()))
+            step = np.rad2deg(np.abs(tg - prev).max())
+            # 22.0~22.5s是SAFETY_OVERRIDE的0.15s急停混合窗口，允许更快但不许瞬移
+            if 22.0 <= t <= 22.5:
+                max_step_urgent = max(max_step_urgent, step)
+            else:
+                max_step_normal = max(max_step_normal, step)
         prev = tg.copy()
         t += dt
-    peak_vel = max_step_deg * 120.0
-    print(f"切换过程单步最大目标变化: {max_step_deg:.3f}度/步 (峰值角速度约{peak_vel:.0f}度/秒)")
-    # 连续性检查：目标不能瞬移。0.4s混合大姿态差时峰值约2-3度/步属正常，跳变会是两位数
-    assert max_step_deg < 5.0, "混合有跳变"
+    # 基准：动画资产本身的最大帧间变化(换算到120Hz步长)。
+    # 受惊抗议这类动作本身就含设计好的快动作(~630度/秒)，切换混合不应比它更快——
+    # 超过这个基准+余量才是真正的切换瞬移
+    anim_baseline = 0.0
+    for m in {id(v): v for v in lib._motions.values()}.values():
+        for seg in (m.entry, m.loop, m.exit):
+            if seg.n > 1:
+                step = np.rad2deg(np.abs(np.diff(seg.frames, axis=0)).max()) * seg.fps / 120.0
+                anim_baseline = max(anim_baseline, step)
+    print(f"覆盖到的相位: {sorted(seen_phases)}")
+    print(f"动画资产本身最大步长: {anim_baseline:.3f}度/步")
+    print(f"普通切换单步最大目标变化: {max_step_normal:.3f}度/步 "
+          f"(峰值角速度约{max_step_normal * 120:.0f}度/秒)")
+    print(f"急停打断单步最大目标变化: {max_step_urgent:.3f}度/步 "
+          f"(峰值角速度约{max_step_urgent * 120:.0f}度/秒)")
+    max_loop_boundary_gap = 0.0
+    for code, m in {code: lib._motions[code] for code in MOTION_GROUPS}.items():
+        before_wrap = m.loop.sample(max(m.loop.loop_period - 1e-6, 0.0), loop=True)
+        at_wrap = m.loop.sample(0.0, loop=True)
+        gap = float(np.rad2deg(np.abs(before_wrap - at_wrap).max()))
+        max_loop_boundary_gap = max(max_loop_boundary_gap, gap)
+        print(f"{code} loop播放边界位置差: {gap:.4f}度")
+    assert {"entry", "loop", "exit", "static"} <= seen_phases, "相位覆盖不全"
+    assert max_loop_boundary_gap < 0.05, "loop回绕边界仍存在位置跳变"
+    assert max_step_normal <= anim_baseline + 1.0, "普通切换存在超出动画本身速度的目标跳变"
+    assert max_step_urgent <= max(anim_baseline, 12.0), "急停打断存在目标瞬移"
+
+    # 待机->睡觉：不走普通exit，使用5s入睡过渡。待机loop幅度收小，同时叠加睡觉entry。
+    lib_sleep = ActionMotionLibrary()
+    t, prev = 0.0, None
+    seen_sleep_transition = False
+    sleep_loop_at = None
+    max_sleep_transition_step = 0.0
+    while t < 12.0:
+        code = "M4U0I0E1" if t < 4.0 else SLEEP_CODE
+        tg = lib_sleep.get_targets(code, t)
+        if lib_sleep.phase == IDLE_TO_SLEEP_PHASE:
+            seen_sleep_transition = True
+        if (t >= 4.0 and lib_sleep.active_code == SLEEP_CODE
+                and lib_sleep.phase == "loop" and sleep_loop_at is None):
+            sleep_loop_at = t
+        if prev is not None and t >= 4.0:
+            max_sleep_transition_step = max(max_sleep_transition_step, np.rad2deg(np.abs(tg - prev).max()))
+        prev = tg.copy()
+        t += dt
+    print(f"待机->睡觉入睡过渡: seen={seen_sleep_transition}, "
+          f"sleep_loop_at={sleep_loop_at:.2f}s, "
+          f"max_step={max_sleep_transition_step:.3f}度/步")
+    assert seen_sleep_transition, "待机->睡觉没有走入睡过渡"
+    assert sleep_loop_at is not None and 8.95 <= sleep_loop_at <= 9.10, "入睡过渡时长不是约5s"
+    assert max_sleep_transition_step <= anim_baseline + 1.0, "入睡过渡存在目标跳变"
+
+    # 紧急打断时效检查：切SAFETY_OVERRIDE后0.5s内必须到位(不允许被渐出拖延)
+    lib2 = ActionMotionLibrary()
+    for k in range(int(2.0 / dt)):
+        lib2.get_targets("M2U1I0E1", k * dt)   # 先进入一个有渐出段的动画动作
+    safety_pose = lib2._pose_table["SAFETY_OVERRIDE"]
+    tg = None
+    for k in range(int(0.5 / dt)):
+        tg = lib2.get_targets("SAFETY_OVERRIDE", 2.0 + k * dt)
+    err = np.rad2deg(np.abs(tg - safety_pose).max())
+    print(f"SAFETY_OVERRIDE切换0.5s后与目标姿态偏差: {err:.2f}度")
+    assert err < 1.0, "紧急打断被渐出拖延了"
     print("自检通过")

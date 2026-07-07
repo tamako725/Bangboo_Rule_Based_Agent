@@ -1,0 +1,1 @@
+controller_joint_names: ['', 'pitch_link', 'roll_link', 'yaw_link', 'leftear_pitch_link', 'leftear_roll_link', 'rightear_pitch_link', 'rightear_roll_link', ]

@@ -1,0 +1,221 @@
+# 邦布头部 Isaac Sim 仿真
+
+用本机 Isaac Sim 5.1.0 + IsaacLab（conda 环境 `env_isaaclab`）仿真"脖子结构（带耳朵）"，
+验证感知-决策系统输出的动作切换自然度和表现力。
+
+## 架构
+
+```
+实时模式:  bombu_live_demo.py（摄像头/麦克风/硬件真实感知）──┐
+                                                            ├─> bombu_decision_state.json
+回放模式:  sim/replay_decision_driver.py（预设感知剧本/手动动作码）──┘        │
+                                                                             ▼
+                                              sim/bangboo_head_sim.py（Isaac Sim，轮询读取）
+                                              动作库 → 0.4s贝塞尔混合切换 → PD位置控制 → 7关节
+```
+
+- 决策结果通过 JSON 文件传递（沿用本仓库既有的原子写+轮询模式），仿真端不区分命令来自实时还是回放。
+- 动作库（`action_motion_library.py`）已接入 `assets/motion/动画/` 的 9 个动作：
+  三段式动画为待机(M4U0I0E1，安静陪伴M4U0I1E1复用)、犯困睡觉(M4U0I0E0)、
+  开心撒娇热烈欢迎(M2U0I1E1)、受惊生气抗议(M2U1I0E1)、戒备偷看(M2U1I1E0)；
+  连贯动画为主动邀请关注(M1U0I1E1)、低强度接收(M2U0I0E0)、短促确认(M2U0I0E1)、
+  温柔回应(M2U0I1E0)。三段式动作按"渐入→循环→渐出"相位状态机播放：
+  切入播渐入后无缝进循环；首尾不闭合的循环段自动裁切出闭合周期播放，避免回绕抖动；
+  连贯动画播完整段后保持末帧，切出时直接贝塞尔混合到下一个动作；
+  待机/安静陪伴切到睡觉时使用 5s 入睡过渡，待机 loop 幅度逐渐收小，同时贝塞尔叠加睡觉渐入；
+  切出先播完渐出再过渡到下一个动作（渐出期间决策再变以最新为准）；
+  SAFETY_OVERRIDE/COMMAND_STOP 跳过渐出立即打断。
+  其余 22 种母型 + 2 个特殊通道按 M/E/U/I 语义生成固定姿态（`POSE_OVERRIDES` 可精调），
+  有新动画资产后往 `MOTION_GROUPS` 或 `SINGLE_MOTIONS` 加一个条目即可接入。
+- 切换混合：普通切换 0.4s 三次贝塞尔缓动，渐出接缝/紧急打断 0.15s，全程无目标跳变
+  （自检保证切换速度不超过动画资产本身的最快动作）。
+
+## 文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `prepare_urdf.py` | 把 SolidWorks 导出的带耳朵 URDF 整理成 Isaac 可导入的副本（跑一次） |
+| `assets/small_head_ear/` | 整理后的 URDF/mesh 和转换出的 USD |
+| `bvh_motion.py` | BVH→7关节目标转换（Blender→Isaac 坐标映射，含耳朵；可单独运行自检） |
+| `action_motion_library.py` | action_code→关节轨迹 + 切换混合（可单独运行自检） |
+| `decision_command_io.py` | 决策 JSON 命令桥（写端/读端共用） |
+| `replay_decision_driver.py` | 回放驱动（剧本模式/手动动作码模式） |
+| `interactive_driver.py` | 交互式驱动（终端按键实时切换动作） |
+| `bangboo_head_sim.py` | Isaac Sim 仿真主脚本 |
+
+## 使用
+
+所有命令都在仓库根目录（`~/project/Bangboo_Rule_Based_Agent`）执行；
+仿真脚本需要 `env_isaaclab` 环境：
+
+```bash
+source ~/miniconda3/etc/profile.d/conda.sh && conda activate env_isaaclab
+cd ~/project/Bangboo_Rule_Based_Agent
+```
+
+### 核心脚本速查
+
+#### `python sim/bangboo_head_sim.py`
+
+启动 Isaac Sim 头部仿真窗口，加载 `small_head_ear` USD，轮询读取
+`bombu_decision_state.json`，把当前 `action_code` 转成 7 个关节目标并用 PD 控制跟踪。
+GUI 模式会创建 `Action State` 浮窗，实时显示正在播放的动作、相位、目标动作和 E/U/I 状态。
+
+常用方式：
+
+```bash
+# 可视化运行：由 replay/interactive/live demo 写入命令文件，本脚本负责仿真播放
+python sim/bangboo_head_sim.py
+
+# 固定播放单个动作码：绕过命令文件，适合检查某个动作或 BVH 映射
+python sim/bangboo_head_sim.py --fixed_code M2U1I1E1
+
+# 无窗口冒烟测试：跑固定步数后退出，适合验证环境、关节名和 PD 跟踪
+python sim/bangboo_head_sim.py --headless --max_steps 600 --fixed_code M2U1I1E1
+
+# 指定 USD：默认使用 sim/assets/small_head_ear/usd/small_head_ear.usd
+python sim/bangboo_head_sim.py --usd /path/to/model.usd
+```
+
+要点：
+
+- 可视化模式默认使用 `sim/isaaclab.python.no_sensors.kit`，避免无关传感器扩展阻塞启动。
+- 不带 `--fixed_code` 时只读命令文件，不负责产生动作码；动作码由
+  `interactive_driver.py`、`replay_decision_driver.py` 或 `bombu_live_demo.py` 写入。
+- `--headless` 下跳过渲染，只用于冒烟测试或 CI 式检查。
+- 如需让写端和读端使用其他命令文件，设置同一个 `BOMBU_DECISION_STATE_PATH`。
+
+#### `python sim/interactive_driver.py`
+
+启动终端交互式动作驱动，不打开 Isaac 窗口，只负责把按键转换成决策 JSON。
+通常需要另开一个终端先运行 `python sim/bangboo_head_sim.py`。
+
+常用方式：
+
+```bash
+# 直接模式：按键直接下发 action_code，最适合观察任意两个动作之间的切换
+python sim/interactive_driver.py
+
+# 引擎模式：按键模拟感知输入，经 RuleBasedDecisionEngine 决策后再下发
+python sim/interactive_driver.py --engine
+```
+
+直接模式按键不需要回车：`1`~`9` 触发已有 BVH 动作，`a/s/d/f` 触发 M 通道典型动作，
+`z/x` 触发安全保护/语音急停，`←/→` 改 M 通道，`e/u/i` 切换 E/U/I 位，
+`0` 回到待机，`h` 重绘帮助，`q` 退出。
+
+引擎模式按键用于模拟真实感知事件：`a` 有人靠近，`s` 喊邦布，`d` 摸头，
+`p` 夸奖，`!` 跌落，`x` 喊停，`f` 空场，`r` 重置引擎。
+
+### 1. 可视化 + 回放剧本（推荐先跑这个）
+
+终端A（Isaac Sim 窗口，首次启动要等 shader 编译，1-3 分钟）：
+
+```bash
+python sim/bangboo_head_sim.py
+```
+
+终端B（回放剧本：待机→有人靠近→喊"邦布"→夸奖→摸头→跌落→喊停→回落待机，60秒一轮）：
+
+```bash
+python sim/replay_decision_driver.py           # 播一轮
+python sim/replay_decision_driver.py --loop    # 循环播放
+```
+
+### 2. 交互式按键控制（推荐用来自由试各种切换）
+
+终端A 跑仿真（同上），终端B：
+
+```bash
+python sim/interactive_driver.py              # 直接模式：按键=动作码
+python sim/interactive_driver.py --engine     # 引擎模式：按键=模拟感知输入
+```
+
+**直接模式**（单键立即生效，不用回车）：
+
+| 键 | 作用 |
+| --- | --- |
+| `1`~`9` | 9 个有 BVH 动画的动作（待机/睡觉/积极回应/受惊/偷看/主动邀请/低强度接收/短促确认/温柔回应） |
+| `a`/`s`/`d`/`f` | M1~M4 通道典型动作 |
+| `z`/`x` | 安全保护 / 语音急停 |
+| `←`/`→` | M 通道 1~4 循环 |
+| `e`/`u`/`i` | 切换 E/U/I 位（在当前码上微调，可组合出全部 32 种母型） |
+| `0` | 重置为待机 `M4U0I0E1` |
+| `h` | 刷新帮助 |
+| `q` | 退出 |
+
+**引擎模式**：`a` 有人靠近、`s` 喊邦布、`d` 摸头、`p` 夸奖、`!` 跌落、`x` 喊停、`f` 空场、`r` 重置引擎。
+
+### 3. 定点检查任意动作切换（手动模式，绕过决策引擎）
+
+```bash
+# 例：轮播9个有真实动画的动作码
+python sim/replay_decision_driver.py --codes M4U0I0E1,M1U0I1E1,M2U0I0E0,M2U0I0E1,M2U0I1E0,M2U0I1E1,M2U1I0E1,M2U1I1E0,M4U0I0E0 --hold 8
+# 例：动画动作与固定姿态动作混切 + 紧急打断
+python sim/replay_decision_driver.py --codes M4U0I0E1,M3U0I1E1,M2U0I1E1,SAFETY_OVERRIDE --hold 5
+```
+
+### 4. 接入真实感知链路（实时模式）
+
+终端A 跑仿真（同上），终端B 跑完整联调（需要摄像头/麦克风，见根目录 README）：
+
+```bash
+python bombu_live_demo.py
+```
+
+`bombu_live_demo.py` 每帧会把决策结果写进 `bombu_decision_state.json`，仿真里的头会实时跟着动。
+
+### 动作信息面板
+
+GUI 模式下仿真窗口里会有一个 `Action State` 浮窗（headless 自动跳过），实时显示：
+
+- `Action`：实际正在播放的动作码和英文短名；
+- `Kind`：动作类型（three-part BVH / single BVH / alias / static pose / special）；
+- `Phase`：当前阶段（entry / single-play / hold-last-frame / loop / exit / idle-to-sleep / static）；
+- `Target`：决策当前要求切换到的目标动作，过渡期间可能不同于 `Action`；
+- `EUI`：决策引擎的 M 通道和 E/U/I 数值，固定码模式显示 `Mode: fixed_code`。
+
+浮窗文本刻意使用 ASCII，避免不同 Isaac Kit 环境中中文标题显示成 `????` 或 Label 空白。
+字体大小在 `bangboo_head_sim.py` 的 `ActionInfoPanel` 里调。
+
+### 5. 单个动作调试 / 冒烟测试
+
+```bash
+# 固定播放某个动作码（调姿态、调BVH映射用）
+python sim/bangboo_head_sim.py --fixed_code M2U1I1E1
+
+# 无头冒烟测试（验证环境+跟踪精度，不开窗口）
+python sim/bangboo_head_sim.py --headless --max_steps 600 --fixed_code M2U1I1E1
+```
+
+### 环境变量
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `BOMBU_DECISION_STATE_PATH` | `bombu_decision_state.json` | 决策命令文件路径（写端读端要一致，默认都在仓库根目录跑就行） |
+
+## 调参入口
+
+- **PD 刚度/阻尼/力矩上限**：`bangboo_head_sim.py` 顶部配置区（脖子/耳朵分开）。
+- **切换混合时长**：`action_motion_library.py` 的 `DEFAULT_BLEND_SECONDS`/`URGENT_BLEND_SECONDS`。
+- **某个动作的姿态**：`action_motion_library.py` 的 `POSE_OVERRIDES`（5个语义角度，度制）。
+- **BVH 方向/幅度**：`bvh_motion.py` 配置区（耳朵符号是未经视觉标定的初值，
+  仿真里方向反了改 `LEFT/RIGHT_EAR_*_SIGN`；脖子那组是之前视觉验证过的，别动）。
+
+## 已验证
+
+- URDF→USD 转换成功（small_head_ear），7 关节名与顺序正确。
+- BVH 转换：全部 19 段动画（5组×渐入/循环/渐出 + 4个连贯动画）统一以"待机渐入第0帧"为静止基准，
+  当前全部 19 段零裁剪。耳朵轨迹只取连接脖子的下段 BVH 骨骼，*_end 上段不参与控制；耳朵动作零位直接使用新URDF的关节0位。
+- 动作库自检：相位状态机覆盖 entry/loop/exit/static，全序列无目标跳变，
+  紧急打断 0.5s 内到位、不被渐出拖延。
+- 无头冒烟：PD 跟踪最大误差 0.28°（600步，固定动作码）。
+- 回放驱动：完整剧本跑通，决策引擎真实产生全部通道切换。
+
+## 已知限制
+
+- 32 种动作母型里 22 种还是"固定姿态占位"，有新动画资产后往
+  `MOTION_GROUPS` 或 `SINGLE_MOTIONS` 加条目接入，或在 `POSE_OVERRIDES` 精调姿态。
+- 耳朵的 BVH 映射符号未经视觉标定（脖子部分是已验证的）。
+- headless 模式跳过渲染（`sim.step(render=False)`），只用于冒烟测试；
+  headless 下 `simulation_app.close()` 会挂起，脚本用 10 秒看门狗兜底强制退出。

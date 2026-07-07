@@ -20,7 +20,7 @@
     - 基座固定(fix_base)，7个revolute关节用隐式PD执行器做位置控制；
     - 刚度/阻尼/力矩上限在下方配置区，初值按小负载舵机关节手调，
       跟踪偏软/偏硬直接改常量；
-    - 动作切换的0.4s余弦混合在动作库层做（见action_motion_library.py），
+    - 动作切换的0.4s贝塞尔混合在动作库层做（见action_motion_library.py），
       PD层的动力学滞后会在此之上再叠加一点自然的"跟不上"，这正是想观察的表现。
 """
 
@@ -29,6 +29,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NO_SENSORS_GUI_EXPERIENCE = os.path.join(REPO_ROOT, "sim", "isaaclab.python.no_sensors.kit")
 
 from isaaclab.app import AppLauncher  # noqa: E402
 
@@ -39,6 +41,10 @@ parser.add_argument("--fixed_code", type=str, default=None,
 parser.add_argument("--usd", type=str, default=None, help="USD文件路径(默认用sim/assets下转换产物)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+if not args_cli.headless and not args_cli.experience:
+    # This scene does not use camera/RTX/IMU sensors. The stock IsaacLab GUI kit
+    # pulls those extensions and may block on NVIDIA registry sync when offline.
+    args_cli.experience = NO_SENSORS_GUI_EXPERIENCE
 
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -51,23 +57,147 @@ import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab.assets import Articulation, ArticulationCfg  # noqa: E402
 from isaaclab.actuators import ImplicitActuatorCfg  # noqa: E402
 
-from sim.bvh_motion import JOINT_NAMES  # noqa: E402
+from decision_engine import ACTION_NAMES  # noqa: E402
+from sim.bvh_motion import JOINT_NAMES, JOINT_NEUTRAL  # noqa: E402
 from sim.action_motion_library import ActionMotionLibrary  # noqa: E402
 from sim.decision_command_io import DecisionReader, DECISION_STATE_PATH  # noqa: E402
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_USD = os.path.join(REPO_ROOT, "sim", "assets", "bangboo_head_ears", "usd", "bangboo_head_ears.usd")
+DEFAULT_USD = os.path.join(REPO_ROOT, "sim", "assets", "small_head_ear", "usd", "small_head_ear.usd")
+
+# 特殊通道的中文含义(ACTION_NAMES里只有32种母型)
+SPECIAL_ACTION_NAMES = {
+    "SAFETY_OVERRIDE": "安全保护（跌落等物理安全事件）",
+    "COMMAND_STOP": "语音急停（用户喊停）",
+}
+
+ACTION_NAME_ASCII = {
+    "M4U0I0E1": "idle",
+    "M4U0I1E1": "quiet companion",
+    "M4U0I0E0": "sleepy",
+    "M2U0I1E1": "happy welcome",
+    "M2U1I0E1": "startled protest",
+    "M2U1I1E0": "guarded peek",
+    "M1U0I1E1": "invite attention",
+    "M2U0I0E0": "low receive",
+    "M2U0I0E1": "brief confirm",
+    "M2U0I1E0": "gentle response",
+    "SAFETY_OVERRIDE": "safety override",
+    "COMMAND_STOP": "command stop",
+}
+
+KIND_ASCII = {
+    "未开始": "not started",
+    "特殊通道": "special",
+    "复用三段式动画": "alias three-part BVH",
+    "固定姿态": "static pose",
+    "连贯动画": "single BVH",
+    "三段式动画": "three-part BVH",
+}
+
+PHASE_ASCII = {
+    "渐入": "entry",
+    "连贯动画": "single-play",
+    "末帧保持": "hold-last-frame",
+    "循环": "loop",
+    "渐出": "exit",
+    "固定姿态": "static",
+    "入睡过渡": "idle-to-sleep",
+}
+
+
+def action_name_of(code):
+    return ACTION_NAMES.get(code) or SPECIAL_ACTION_NAMES.get(code, code)
+
+
+def _ascii_fallback(value, default=""):
+    text = str(value or "")
+    ascii_text = text.encode("ascii", "ignore").decode("ascii").strip()
+    return ascii_text or default
+
+
+def action_label_ascii(code):
+    name = ACTION_NAME_ASCII.get(code)
+    if name is None:
+        name = _ascii_fallback(action_name_of(code), code)
+    return f"{code} {name}"
+
+
+def kind_ascii(kind_cn):
+    return KIND_ASCII.get(kind_cn, _ascii_fallback(kind_cn, "unknown"))
+
+
+def phase_ascii(phase_cn):
+    return PHASE_ASCII.get(phase_cn, _ascii_fallback(phase_cn, "unknown"))
 
 # ---------- 执行器配置（跟踪偏软/偏硬改这里） ----------
-NECK_STIFFNESS = 40.0
-NECK_DAMPING = 2.0
-NECK_EFFORT_LIMIT = 2.0     # 德晟串口舵机量级(约20kg·cm≈2N·m)，URDF里的0.8偏保守
-EAR_STIFFNESS = 8.0
-EAR_DAMPING = 0.4
-EAR_EFFORT_LIMIT = 0.5      # 耳朵负载只有几克
+# 注意阻尼不能给大：受惊抗议等快动作峰值角速度~11rad/s，阻尼产生的反向力矩
+# 会吃掉effort上限(实测阻尼2.0时跟踪误差18度)，高速动画需要低阻尼+较高刚度
+NECK_STIFFNESS = 80.0
+NECK_DAMPING = 0.8
+NECK_EFFORT_LIMIT = 1.5     # 德晟串口舵机量级(约11kg·cm≈1.1N·m)，URDF里的0.8偏保守
+EAR_STIFFNESS = 15.0
+EAR_DAMPING = 0.05
+EAR_EFFORT_LIMIT = 0.2
+      # 耳朵负载只有几克
 
 PHYSICS_DT = 1.0 / 120.0
 DECIMATION = 2              # 每2个物理步读一次命令/刷新一次目标(60Hz)
+
+
+
+class ActionInfoPanel:
+    """
+    GUI模式下的动作信息浮窗（headless时不创建）：
+    实时显示 正在播放的动作码、动作类型、播放阶段、
+    决策目标(过渡期间和正在播放的动作可能不同)、E/U/I数值。
+    面板文本使用ASCII，避免不同Isaac Kit环境里CJK标题/Label渲染成问号或空白。
+    """
+
+    def __init__(self):
+        import omni.ui as ui
+        title_style = {"font_size": 24}
+        label_style = {"font_size": 18}
+        dim_style = {"font_size": 16}
+
+        self._window = ui.Window(
+            "Action State",
+            width=620,
+            height=295,
+            position_x=16,
+            position_y=64,
+            dockPreference=ui.DockPreference.DISABLED,
+            flags=ui.WINDOW_FLAGS_NO_SCROLLBAR | ui.WINDOW_FLAGS_NO_RESIZE,
+        )
+        self._window.visible = True
+        self._window.undock()
+        with self._window.frame:
+            with ui.VStack(spacing=7):
+                self._title = ui.Label("Action: ...", height=30, style=title_style)
+                self._kind = ui.Label("Kind: ...", height=25, style=label_style)
+                self._phase = ui.Label("Phase: ...", height=25, style=label_style)
+                self._target_code = ui.Label("Target: ...", height=25, style=label_style)
+                self._target_kind = ui.Label("Target kind: ...", height=25, style=label_style)
+                self._eui = ui.Label("EUI: ...", height=23, style=dim_style)
+        print("[sim] Action State panel created (ASCII HUD)")
+
+    def update(self, playing_code, kind_cn, phase_cn, played_seconds,
+               target_code, target_kind_cn, decision):
+        self._title.text = f"Action: {action_label_ascii(playing_code)}"
+        self._kind.text = f"Kind: {kind_ascii(kind_cn)}"
+        self._phase.text = f"Phase: {phase_ascii(phase_cn)}    phase_time: {played_seconds:.1f}s"
+        if target_code != playing_code:
+            self._target_code.text = f"Target: {action_label_ascii(target_code)}"
+            self._target_kind.text = f"Target kind: {kind_ascii(target_kind_cn)}"
+        else:
+            self._target_code.text = "Target: same as current"
+            self._target_kind.text = f"Target kind: {kind_ascii(target_kind_cn)}"
+        if decision is not None:
+            self._eui.text = (f"EUI: M={decision.get('M', '?')}   "
+                              f"E={decision.get('E', 0):.1f}({decision.get('E_bit', 0)})   "
+                              f"U={decision.get('U', 0):.1f}({decision.get('U_bit', 0)})   "
+                              f"I={decision.get('I', 0):.1f}({decision.get('I_bit', 0)})")
+        else:
+            self._eui.text = "Mode: fixed_code"
 
 
 def build_scene(usd_path):
@@ -76,20 +206,23 @@ def build_scene(usd_path):
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(0.0, 0.0, 0.25),
-            joint_pos={name: 0.0 for name in JOINT_NAMES},
+            # 新URDF零位已修正，初始姿态直接使用动作零位
+            joint_pos=dict(JOINT_NEUTRAL),
         ),
         actuators={
             "neck": ImplicitActuatorCfg(
-                joint_names_expr=["base_pitch", "pitch_roll", "roll_yaw"],
+                joint_names_expr=["pitch_link", "roll_link", "yaw_link"],
                 stiffness=NECK_STIFFNESS,
                 damping=NECK_DAMPING,
                 effort_limit_sim=NECK_EFFORT_LIMIT,
+                velocity_limit_sim=30.0,
             ),
             "ears": ImplicitActuatorCfg(
-                joint_names_expr=[".*Ear.*"],
+                joint_names_expr=[".*ear.*"],
                 stiffness=EAR_STIFFNESS,
                 damping=EAR_DAMPING,
                 effort_limit_sim=EAR_EFFORT_LIMIT,
+                velocity_limit_sim=30.0,
             ),
         },
     )
@@ -127,28 +260,51 @@ def main():
     else:
         print(f"[sim] 监听命令文件: {os.path.abspath(DECISION_STATE_PATH)}")
 
+    info_panel = None if args_cli.headless else ActionInfoPanel()
+
     joint_targets_isaac = torch.zeros((1, len(isaac_joint_names)), device=sim.device)
 
     sim_time = 0.0
     step_count = 0
     last_code = None
+    last_playing_code = None
+    last_playing_phase = None
+    phase_since = 0.0
     last_report_time = 0.0
+    decision = None
 
     while simulation_app.is_running():
         if step_count % DECIMATION == 0:
             if args_cli.fixed_code:
-                code, name = args_cli.fixed_code, ""
+                code = args_cli.fixed_code
+                decision = None
             else:
                 decision = reader.read()
-                code, name = decision["action_code"], decision.get("action_name", "")
+                code = decision["action_code"]
 
             if code != last_code:
-                print(f"[sim] t={sim_time:7.2f}s  动作切换 -> {code} {name}")
+                print(f"[sim] t={sim_time:7.2f}s  动作切换 -> {code} {action_name_of(code)}")
                 last_code = code
 
             targets = motion_lib.get_targets(code, sim_time)  # (7,) JOINT_NAMES顺序
             for our_idx, isaac_idx in enumerate(index_map):
                 joint_targets_isaac[0, isaac_idx] = float(targets[our_idx])
+
+            # 面板显示的是"实际正在播放"的动作和阶段(过渡期间与决策目标可能不同)
+            if motion_lib.active_code != last_playing_code or motion_lib.phase != last_playing_phase:
+                last_playing_code = motion_lib.active_code
+                last_playing_phase = motion_lib.phase
+                phase_since = sim_time
+            if info_panel is not None and step_count % (DECIMATION * 3) == 0:
+                info_panel.update(
+                    motion_lib.active_code,
+                    motion_lib.motion_kind_cn(motion_lib.active_code),
+                    motion_lib.phase_cn,
+                    sim_time - phase_since,
+                    code,
+                    motion_lib.motion_kind_cn(code),
+                    decision,
+                )
 
         robot.set_joint_position_target(joint_targets_isaac)
         robot.write_data_to_sim()
@@ -173,7 +329,16 @@ def main():
             print(f"[sim] 冒烟测试完成: {step_count}步  最终最大跟踪误差={np.rad2deg(err):.2f}度")
             break
 
+    # simulation_app.close()在headless下会挂起不返回(实测sim.stop()后依然卡死，
+    # 只能强杀)。用看门狗兜底：给close()最多10秒体面清理的机会，超时直接结束进程。
+    print("[sim] 正在退出...", flush=True)
+    import threading
+    watchdog = threading.Timer(10.0, os._exit, args=(0,))
+    watchdog.daemon = True
+    watchdog.start()
+    sim.stop()
     simulation_app.close()
+    os._exit(0)
 
 
 if __name__ == "__main__":

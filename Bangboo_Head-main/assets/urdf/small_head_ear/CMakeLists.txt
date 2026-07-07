@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 2.8.3)
 
-project(头部urdf)
+project(头部urdf（带耳朵）)
 
 find_package(catkin REQUIRED)
 

@@ -16,3 +16,11 @@ yolov8n.pt
 
 # Claude Code 本地配置（个人权限设置，不共享）
 .claude/settings.local.json
+
+# 跨进程状态交换文件（运行时生成）
+bombu_audio_state.json
+bombu_dline_state.json
+bombu_decision_state.json
+
+# Isaac仿真生成的资产（由sim/prepare_urdf.py和URDF转换器生成，可重建）
+sim/assets/

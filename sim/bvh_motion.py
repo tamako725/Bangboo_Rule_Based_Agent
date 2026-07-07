@@ -9,12 +9,13 @@ BVH -> 机器人关节目标 转换模块（纯numpy，不依赖Isaac，可单�
     2. 相对参考帧(第0帧)：R_rel = R_frame_isaac @ R_ref_isaac^T
     3. 额外绕Isaac Z轴+90度共轭：R_rot = Rz(+90) @ R_rel @ Rz(-90)
     4. 取旋转向量的 X/Y/Z 分量作为 roll/pitch/yaw
-    5. 脖子符号映射：base_pitch <- -pitch, pitch_roll <- -roll, roll_yaw <- +yaw
+    5. 脖子符号映射：pitch_link <- -pitch, roll_link <- -roll, yaw_link <- +yaw
 
-耳朵映射(本仓库新增，`邦布脑袋待机动画.bvh`里 Bone.002/Bone.003 是左右耳骨骼，
-各自还有一个带旋转通道的 *_end 子骨骼，两级旋转先合成再转换)：
-    ear_pitch <- EAR_PITCH_SIGN * pitch分量, ear_roll <- EAR_ROLL_SIGN * roll分量
-    符号常量在下方配置区，如果仿真里耳朵动向反了，直接改常量即可，不用动逻辑。
+耳朵映射(本仓库新增，`邦布脑袋待机动画.bvh`里 Bone.002/Bone.003 是左右耳下段骨骼，
+各自的 *_end 子骨骼是上段弹性观察骨骼，不参与机器人耳朵控制目标)：
+    新URDF的初始零位已修正，所以耳朵目标 = URDF零位(0)
+    + 符号 * BVH相对量。符号常量在下方配置区，如果仿真里耳朵动向反了，
+    直接改常量即可，不用动逻辑。
 
 自检：python sim/bvh_motion.py   （打印各关节的运动范围，应无NaN且在限位内）
 """
@@ -25,29 +26,36 @@ import re
 import numpy as np
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_BVH = os.path.join(REPO_ROOT, "Bangboo_Head-main", "assets", "motion", "邦布脑袋待机动画.bvh")
+MOTION_DIR = os.path.join(REPO_ROOT, "Bangboo_Head-main", "assets", "motion", "动画")
+# 全局静止基准：待机渐入的第0帧(已验证是单位旋转，即真正的rest pose)
+REFERENCE_BVH = os.path.join(
+    MOTION_DIR, "M4-U0-I0-E1 常态待机循环", "邦布M4-U0-I0-E1待机渐入状态0~5帧.bvh")
 
-# 全部下游代码统一使用这个关节顺序（与URDF关节名一致）
+# 全部下游代码统一使用这个关节顺序（与 small_head_ear URDF 关节名一致）
 JOINT_NAMES = [
-    "base_pitch",
-    "pitch_roll",
-    "roll_yaw",
-    "LeftEarPitch_yaw",
-    "LeftEarPitch_LeftEarRoll",
-    "RightEarPitch_yaw",
-    "RightEarRoll_RightEarPitch",
+    "pitch_link",
+    "roll_link",
+    "yaw_link",
+    "leftear_pitch_link",
+    "leftear_roll_link",
+    "rightear_pitch_link",
+    "rightear_roll_link",
 ]
 
-# URDF限位 (lower, upper)，与 bangboo_head_ears.urdf 保持一致
+# URDF限位 (lower, upper)，与 small_head_ear.urdf 保持一致
 JOINT_LIMITS = {
-    "base_pitch": (-0.52, 0.785),
-    "pitch_roll": (-0.52, 0.52),
-    "roll_yaw": (-0.785, 0.785),
-    "LeftEarPitch_yaw": (-0.87, 0.61),
-    "LeftEarPitch_LeftEarRoll": (-0.43, 1.22),
-    "RightEarPitch_yaw": (-0.61, 0.87),
-    "RightEarRoll_RightEarPitch": (-1.22, 0.43),
+    "pitch_link": (-0.5235987755982988, 0.7853981633974483),
+    "roll_link": (-0.5235987755982988, 0.5235987755982988),
+    "yaw_link": (-0.7853981633974483, 0.7853981633974483),
+    "leftear_pitch_link": (-0.6108652381980153, 0.8726646259971648),
+    "leftear_roll_link": (-0.3490658503988659, 1.3089969389957472),
+    "rightear_pitch_link": (-0.8726646259971648, 0.6108652381980153),
+    "rightear_roll_link": (-1.3089969389957472, 0.3490658503988659),
 }
+
+# 中性位：新URDF的初始姿态和动作零位一致，所有关节都直接以0为动作零点。
+JOINT_NEUTRAL = {name: 0.0 for name in JOINT_NAMES}
+NEUTRAL_POSE = None  # 在文件末尾初始化为numpy数组
 
 # ---------- 已验证的脖子映射参数 ----------
 NECK_MOTION_Z_ROTATION_DEG = 90.0
@@ -56,14 +64,15 @@ NECK_ROLL_SIGN = -1.0
 NECK_YAW_SIGN = 1.0
 
 # ---------- 耳朵映射参数（未经视觉标定的初值，方向反了改这里） ----------
-# 左右耳的URDF关节轴是镜像装配的(限位也是镜像的)，所以左右符号分开配。
-# 初值依据：URDF限位镜像关系 + BVH数据对称性反推，让两只耳朵的运动都落在限位内。
+# small_head_ear URDF 的左右耳关节轴是斜轴且互为反向/镜像(限位也镜像)，
+# 左右符号分开配。初值按"右耳偏移=-左耳偏移"的镜像假设给出
+# (BVH里Bone.002/003的数据本身就是镜像的)，仿真里哪边反了就单独改哪边。
 LEFT_EAR_BONE = "Bone.002"
 RIGHT_EAR_BONE = "Bone.003"
 LEFT_EAR_PITCH_SIGN = -1.0
 LEFT_EAR_ROLL_SIGN = 1.0
-RIGHT_EAR_PITCH_SIGN = -1.0
-RIGHT_EAR_ROLL_SIGN = -1.0
+RIGHT_EAR_PITCH_SIGN = 1.0
+RIGHT_EAR_ROLL_SIGN = 1.0
 # BVH里耳朵待机摆动幅度可按需放大，让表现更明显（1.0=原始幅度）
 EAR_AMPLITUDE_SCALE = 1.0
 NECK_AMPLITUDE_SCALE = 1.0
@@ -174,17 +183,6 @@ def _local_rotation(joint, frame_values):
     return R
 
 
-def _chain_rotation(joint, frame_values, joints):
-    """该关节及其所有带旋转通道的后代(单链)合成的旋转（耳朵是 joint -> *_end 两级）"""
-    R = _local_rotation(joint, frame_values)
-    child = joint.children[0] if joint.children else None
-    while child is not None:
-        if child.channels:
-            R = R @ _local_rotation(child, frame_values)
-        child = child.children[0] if child.children else None
-    return R
-
-
 def _to_isaac_components(R_frame, R_ref, z_rotation_deg=NECK_MOTION_Z_ROTATION_DEG):
     """Blender局部旋转 -> Isaac相对旋转 -> (roll, pitch, yaw)分量"""
     Ri_frame = _C @ R_frame @ _C.T
@@ -196,12 +194,34 @@ def _to_isaac_components(R_frame, R_ref, z_rotation_deg=NECK_MOTION_Z_ROTATION_D
     return vec[0], vec[1], vec[2]  # roll(X), pitch(Y), yaw(Z)
 
 
-def load_idle_motion(path=DEFAULT_BVH):
+def load_reference(path):
+    """取某个BVH第0帧的各骨骼旋转作为全局静止基准。
+
+    动画资产被切成渐入/循环/渐出多段BVH，只有"渐入"段的第0帧是真正的静止姿态
+    (已验证各组渐入第0帧都是单位旋转)，循环/渐出段的第0帧在动作中段——
+    所以所有段的相对旋转都必须相对同一个全局基准计算，不能各用各的第0帧。
     """
-    读取待机BVH，返回 dict:
+    joints, frames, _ = _parse_bvh(path)
+    root_name = next(name for name, j in joints.items() if j.parent is None)
+    root = joints[root_name]
+    left_ear = joints.get(LEFT_EAR_BONE)
+    right_ear = joints.get(RIGHT_EAR_BONE)
+    return {
+        "root": _local_rotation(root, frames[0]),
+        "left": _local_rotation(left_ear, frames[0]) if left_ear else None,
+        "right": _local_rotation(right_ear, frames[0]) if right_ear else None,
+    }
+
+
+def load_bvh_motion(path, reference=None):
+    """
+    读取一段BVH，返回 dict:
         targets: (frames, 7) 关节目标(弧度，JOINT_NAMES顺序，已裁剪限位)
         fps: 帧率
-        duration: 单次循环时长(秒)
+        duration: 时长(秒)
+        clipped_frames: 被限位裁剪过的帧数
+    reference: load_reference()的返回值；None时用本文件第0帧(仅适用于
+               第0帧就是静止姿态的独立动画)。
     """
     joints, frames, frame_time = _parse_bvh(path)
 
@@ -213,25 +233,34 @@ def load_idle_motion(path=DEFAULT_BVH):
     n = frames.shape[0]
     targets = np.zeros((n, len(JOINT_NAMES)))
 
-    ref_root = _local_rotation(root, frames[0])
-    ref_left = _chain_rotation(left_ear, frames[0], joints) if left_ear else None
-    ref_right = _chain_rotation(right_ear, frames[0], joints) if right_ear else None
+    if reference is not None:
+        ref_root, ref_left, ref_right = reference["root"], reference["left"], reference["right"]
+    else:
+        ref_root = _local_rotation(root, frames[0])
+        ref_left = _local_rotation(left_ear, frames[0]) if left_ear else None
+        ref_right = _local_rotation(right_ear, frames[0]) if right_ear else None
 
     for f in range(n):
-        # 脖子：验证过的映射
+        # 脖子：验证过的映射（中性位=0，直接就是关节角）
         roll, pitch, yaw = _to_isaac_components(_local_rotation(root, frames[f]), ref_root)
-        targets[f, 0] = NECK_PITCH_SIGN * pitch * NECK_AMPLITUDE_SCALE   # base_pitch
-        targets[f, 1] = NECK_ROLL_SIGN * roll * NECK_AMPLITUDE_SCALE     # pitch_roll
-        targets[f, 2] = NECK_YAW_SIGN * yaw * NECK_AMPLITUDE_SCALE       # roll_yaw
+        targets[f, 0] = NECK_PITCH_SIGN * pitch * NECK_AMPLITUDE_SCALE   # pitch_link
+        targets[f, 1] = NECK_ROLL_SIGN * roll * NECK_AMPLITUDE_SCALE     # roll_link
+        targets[f, 2] = NECK_YAW_SIGN * yaw * NECK_AMPLITUDE_SCALE       # yaw_link
 
+        # 耳朵：只取连接脖子的下段骨骼；*_end 上段只用于动画里的弹性观察。
+        # BVH相对量叠加在URDF零位上；限位只用于最后裁剪，不再参与零点对齐。
         if left_ear is not None:
-            roll, pitch, _ = _to_isaac_components(_chain_rotation(left_ear, frames[f], joints), ref_left)
-            targets[f, 3] = LEFT_EAR_PITCH_SIGN * pitch * EAR_AMPLITUDE_SCALE  # LeftEarPitch_yaw
-            targets[f, 4] = LEFT_EAR_ROLL_SIGN * roll * EAR_AMPLITUDE_SCALE    # LeftEarPitch_LeftEarRoll
+            roll, pitch, _ = _to_isaac_components(_local_rotation(left_ear, frames[f]), ref_left)
+            targets[f, 3] = JOINT_NEUTRAL["leftear_pitch_link"] + \
+                LEFT_EAR_PITCH_SIGN * pitch * EAR_AMPLITUDE_SCALE
+            targets[f, 4] = JOINT_NEUTRAL["leftear_roll_link"] + \
+                LEFT_EAR_ROLL_SIGN * roll * EAR_AMPLITUDE_SCALE
         if right_ear is not None:
-            roll, pitch, _ = _to_isaac_components(_chain_rotation(right_ear, frames[f], joints), ref_right)
-            targets[f, 5] = RIGHT_EAR_PITCH_SIGN * pitch * EAR_AMPLITUDE_SCALE  # RightEarPitch_yaw
-            targets[f, 6] = RIGHT_EAR_ROLL_SIGN * roll * EAR_AMPLITUDE_SCALE    # RightEarRoll_RightEarPitch
+            roll, pitch, _ = _to_isaac_components(_local_rotation(right_ear, frames[f]), ref_right)
+            targets[f, 5] = JOINT_NEUTRAL["rightear_pitch_link"] + \
+                RIGHT_EAR_PITCH_SIGN * pitch * EAR_AMPLITUDE_SCALE
+            targets[f, 6] = JOINT_NEUTRAL["rightear_roll_link"] + \
+                RIGHT_EAR_ROLL_SIGN * roll * EAR_AMPLITUDE_SCALE
 
     lowers = np.array([JOINT_LIMITS[name][0] for name in JOINT_NAMES])
     uppers = np.array([JOINT_LIMITS[name][1] for name in JOINT_NAMES])
@@ -246,14 +275,23 @@ def load_idle_motion(path=DEFAULT_BVH):
     }
 
 
+NEUTRAL_POSE = np.array([JOINT_NEUTRAL[name] for name in JOINT_NAMES])
+
+
 if __name__ == "__main__":
-    motion = load_idle_motion()
-    t = motion["targets"]
-    print(f"帧数: {t.shape[0]}  fps: {motion['fps']:.2f}  时长: {motion['duration']:.2f}s"
-          f"  Clipped frames: {motion['clipped_frames']}")
-    print(f"{'关节':<28}{'min(deg)':>10}{'max(deg)':>10}{'range(deg)':>12}")
-    for i, name in enumerate(JOINT_NAMES):
-        lo, hi = np.rad2deg(t[:, i].min()), np.rad2deg(t[:, i].max())
-        print(f"{name:<28}{lo:>10.2f}{hi:>10.2f}{hi - lo:>12.2f}")
-    assert not np.isnan(t).any(), "存在NaN"
+    import glob
+
+    ref = load_reference(REFERENCE_BVH)
+    files = sorted(glob.glob(os.path.join(MOTION_DIR, "*", "*.bvh")))
+    print(f"共 {len(files)} 个BVH文件，统一基准: {os.path.basename(REFERENCE_BVH)}")
+    total_clipped = 0
+    for p in files:
+        motion = load_bvh_motion(p, reference=ref)
+        t = motion["targets"]
+        assert not np.isnan(t).any(), f"{p} 存在NaN"
+        total_clipped += motion["clipped_frames"]
+        span = np.rad2deg(t.max(axis=0) - t.min(axis=0)).max()
+        print(f"{os.path.basename(p):<42} 帧数={t.shape[0]:>4} 时长={motion['duration']:5.2f}s "
+              f"最大关节行程={span:6.1f}度 裁剪帧={motion['clipped_frames']}")
+    print(f"总裁剪帧数: {total_clipped}")
     print("自检通过")
