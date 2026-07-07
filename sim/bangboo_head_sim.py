@@ -152,7 +152,9 @@ def main():
 
         robot.set_joint_position_target(joint_targets_isaac)
         robot.write_data_to_sim()
-        sim.step()
+        # headless下跳过渲染：sim.step()默认每步都走RTX渲染管线，无头冒烟测试用不上，
+        # 不跳过的话每步会慢一个数量级以上
+        sim.step(render=not args_cli.headless)
         robot.update(PHYSICS_DT)
 
         sim_time += PHYSICS_DT
