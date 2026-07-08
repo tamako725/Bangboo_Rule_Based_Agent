@@ -82,6 +82,8 @@
 """
 
 import argparse
+import math
+import os
 import time
 import queue
 import re
@@ -91,6 +93,7 @@ import numpy as np
 import librosa
 import sounddevice as sd
 import torch
+from scipy.signal import resample_poly
 from silero_vad import load_silero_vad
 from funasr import AutoModel
 from funasr.utils.postprocess_utils import rich_transcription_postprocess
@@ -122,6 +125,61 @@ NEAR_FIELD_MIN_RMS = 0.02  # 声音RMS低于这个值，即使VAD判断是人声
 SPEECH_START_CONFIRM_FRAMES = max(1, round(SPEECH_START_CONFIRM_MS / FRAME_DURATION_MS))
 SPEECH_END_SILENCE_FRAMES = max(1, round(SPEECH_END_SILENCE_MS / FRAME_DURATION_MS))
 MAX_RECORDING_FRAMES = round(MAX_RECORDING_SECONDS * 1000 / FRAME_DURATION_MS)
+
+
+def get_audio_input_device():
+    """
+    允许现场联调时用 BOMBU_AUDIO_DEVICE 指定麦克风设备。
+    sounddevice 既接受整数设备号，也接受设备名字符串；空值则使用系统默认输入。
+    """
+    raw_device = os.environ.get("BOMBU_AUDIO_DEVICE")
+    if not raw_device:
+        return None
+    try:
+        return int(raw_device)
+    except ValueError:
+        return raw_device
+
+
+def get_audio_stream_config():
+    """
+    返回 sounddevice 输入流配置。
+    麦克风硬件不一定支持16kHz直采，因此按硬件默认采样率打开，再重采样到SAMPLE_RATE。
+    """
+    audio_input_device = get_audio_input_device()
+    raw_sample_rate = os.environ.get("BOMBU_AUDIO_SAMPLE_RATE")
+    if raw_sample_rate:
+        input_sample_rate = int(raw_sample_rate)
+    else:
+        query_device = audio_input_device
+        if query_device is None:
+            default_device = sd.default.device
+            if isinstance(default_device, (list, tuple)):
+                query_device = default_device[0]
+            else:
+                query_device = default_device
+        input_sample_rate = int(round(sd.query_devices(query_device, "input")["default_samplerate"]))
+
+    input_blocksize = max(1, round(FRAME_SIZE * input_sample_rate / SAMPLE_RATE))
+    return audio_input_device, input_sample_rate, input_blocksize
+
+
+def convert_input_audio_frame(frame_audio, input_sample_rate):
+    """把麦克风输入帧转换成16kHz、FRAME_SIZE长度，供VAD/ASR管线使用。"""
+    frame_audio = frame_audio.astype(np.float32, copy=False)
+    if input_sample_rate != SAMPLE_RATE:
+        gcd = math.gcd(input_sample_rate, SAMPLE_RATE)
+        frame_audio = resample_poly(
+            frame_audio,
+            SAMPLE_RATE // gcd,
+            input_sample_rate // gcd,
+        ).astype(np.float32, copy=False)
+
+    if len(frame_audio) > FRAME_SIZE:
+        return frame_audio[:FRAME_SIZE]
+    if len(frame_audio) < FRAME_SIZE:
+        return np.pad(frame_audio, (0, FRAME_SIZE - len(frame_audio))).astype(np.float32, copy=False)
+    return frame_audio
 
 
 class SpeechEndpointDetector:
@@ -737,13 +795,17 @@ def main():
     loud_noise_detector = LoudNoiseDetector()
     beat_detector = BeatDetector()
     audio_queue = queue.Queue()
+    audio_input_device, input_sample_rate, input_blocksize = get_audio_stream_config()
+    if audio_input_device is not None:
+        print(f"使用麦克风设备: {audio_input_device}")
+    print(f"输入采样率: {input_sample_rate}Hz -> 处理采样率: {SAMPLE_RATE}Hz")
 
     def audio_callback(indata, frames, time_info, status):
         if status:
             print(f"音频流状态警告: {status}")
         audio_queue.put(indata[:, 0].copy())  # 只取单声道
 
-    print(f"开始监听麦克风 (采样率{SAMPLE_RATE}Hz)")
+    print(f"开始监听麦克风 (处理采样率{SAMPLE_RATE}Hz)")
     print("按 Ctrl+C 退出\n")
 
     speech_detected = False
@@ -751,14 +813,15 @@ def main():
 
     try:
         with sd.InputStream(
-            samplerate=SAMPLE_RATE,
+            device=audio_input_device,
+            samplerate=input_sample_rate,
             channels=1,
             dtype="float32",
-            blocksize=FRAME_SIZE,
+            blocksize=input_blocksize,
             callback=audio_callback,
         ):
             while True:
-                frame_audio = audio_queue.get()  # 阻塞等待下一块音频
+                frame_audio = convert_input_audio_frame(audio_queue.get(), input_sample_rate)
                 now = time.time()
 
                 # ---------- C.4：巨响检测，先算出来，顺便复用它的RMS给近场语音过滤用 ----------

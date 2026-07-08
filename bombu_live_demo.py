@@ -66,18 +66,30 @@ imu_touch_process_worker.py)，靠本地JSON文件交换数据。
 
 import json
 import os
+import select
 import subprocess
 import sys
 import time
 
+try:
+    import termios
+    import tty
+except ImportError:
+    termios = None
+    tty = None
+
 import cv2
 
 import line_b_dev as lb
-from decision_engine import RuleBasedDecisionEngine
+from decision_engine import ACTION_NAMES, RuleBasedDecisionEngine
 from sim.decision_command_io import write_decision
 
 AUDIO_STATE_FILE_PATH = os.environ.get("BOMBU_AUDIO_STATE_PATH", "bombu_audio_state.json")
 DLINE_STATE_FILE_PATH = os.environ.get("BOMBU_DLINE_STATE_PATH", "bombu_dline_state.json")
+KEYBOARD_TOUCH_ENABLED = os.environ.get("BOMBU_KEYBOARD_TOUCH", "1") != "0"
+KEYBOARD_TOUCH_HOLD_SECONDS = float(os.environ.get("BOMBU_KEYBOARD_TOUCH_HOLD_SECONDS", "1.0"))
+TERMINAL_KEYS_ENABLED = os.environ.get("BOMBU_TERMINAL_KEYS", "1") != "0"
+STARTUP_IDLE_SECONDS = float(os.environ.get("BOMBU_STARTUP_IDLE_SECONDS", "0"))
 
 DEFAULT_AUDIO_STATE = {
     "speech_detected": False,
@@ -113,6 +125,18 @@ DEFAULT_PHYSICAL_STATE = {
 }
 
 DEFAULT_SAFETY_STATE = {"is_triggered": False}
+
+KEYBOARD_TOUCH_MAP = {
+    "1": ("head", "tap", 120),
+    "2": ("hand", "tap", 120),
+    "3": ("belly", "tap", 120),
+    "4": ("head", "pat", 360),
+    "5": ("hand", "pat", 360),
+    "6": ("belly", "pat", 360),
+    "7": ("head", "hold", 1000),
+    "8": ("hand", "hold", 1000),
+    "9": ("belly", "hold", 1000),
+}
 
 
 class AudioStateReader:
@@ -188,6 +212,169 @@ class DLineStateReader:
         return dict(touch_state), dict(safety_state), dict(physical_state)
 
 
+class TerminalKeyReader:
+    """从终端非阻塞读取单键输入；没有TTY时自动退化为空输入。"""
+
+    def __init__(self):
+        self._enabled = False
+        self._old_settings = None
+
+    def __enter__(self):
+        if termios is None or tty is None or not sys.stdin.isatty():
+            return self
+        self._old_settings = termios.tcgetattr(sys.stdin)
+        tty.setcbreak(sys.stdin.fileno())
+        self._enabled = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._enabled and self._old_settings is not None:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._old_settings)
+        self._enabled = False
+
+    def read_available(self):
+        if not self._enabled:
+            return []
+        keys = []
+        while True:
+            readable, _, _ = select.select([sys.stdin], [], [], 0)
+            if not readable:
+                return keys
+            key = sys.stdin.read(1)
+            if not key:
+                return keys
+            keys.append(key)
+
+
+class KeyboardTouchEmulator:
+    """把数字键转换成和D线硬件一致的touch_state结构。"""
+
+    def __init__(self, hold_seconds):
+        self._hold_seconds = hold_seconds
+        self._active_touch = dict(DEFAULT_TOUCH_STATE)
+        self._expires_at = 0.0
+
+    def handle_key(self, key, now):
+        mapping = KEYBOARD_TOUCH_MAP.get(key)
+        if mapping is None:
+            return False
+
+        touch_area, touch_type, duration_ms = mapping
+        self._active_touch = {
+            "touch_detected": True,
+            "touch_type": touch_type,
+            "touch_area": touch_area,
+            "duration_ms": duration_ms,
+        }
+        self._expires_at = now + self._hold_seconds
+        print(f"[键盘触摸] {touch_type}({touch_area}) duration_ms={duration_ms}")
+        return True
+
+    def read(self, now):
+        if self._expires_at and now < self._expires_at:
+            return dict(self._active_touch)
+        self._active_touch = dict(DEFAULT_TOUCH_STATE)
+        self._expires_at = 0.0
+        return dict(DEFAULT_TOUCH_STATE)
+
+
+def merge_touch_state(dline_touch_state, keyboard_touch_state):
+    if keyboard_touch_state.get("touch_detected"):
+        return keyboard_touch_state
+    return dline_touch_state
+
+
+def _bit(value):
+    return "1" if value else "0"
+
+
+def _short_text(text, limit=36):
+    text = str(text or "").replace("\n", " ").strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit - 3] + "..."
+
+
+def build_decision_debug(vision_state, audio_state, touch_state, physical_state, events):
+    keyword = audio_state.get("keyword", "none")
+    keyword_debug = "hit" if keyword != "none" else "none"
+    asr_text = audio_state.get("asr_text", "")
+    event_names = [name for name, active in events.items() if active]
+    return {
+        "source": "live",
+        "vision": (
+            f"person={_bit(vision_state.get('person_present'))} "
+            f"primary={_bit(vision_state.get('primary_user_detected'))} "
+            f"eye={_bit(vision_state.get('eye_contact'))} "
+            f"gesture={vision_state.get('gesture', 'unknown')} "
+            f"dist={vision_state.get('distance_level', 'unknown')}/"
+            f"{vision_state.get('distance_trend', 'unknown')}"
+        ),
+        "audio": (
+            f"speech={_bit(audio_state.get('speech_detected'))} "
+            f"beat={_bit(audio_state.get('beat_detected'))} "
+            f"kw={keyword_debug} "
+            f"intent={audio_state.get('semantic_intent', 'unknown')}"
+        ),
+        "asr": {
+            "text_len": len(asr_text),
+            "text": _short_text(asr_text),
+        },
+        "touch": (
+            f"touch={_bit(touch_state.get('touch_detected'))} "
+            f"{touch_state.get('touch_type', 'none')}"
+            f"({touch_state.get('touch_area', 'unknown')}) "
+            f"phys={physical_state.get('physical_state', 'idle')}"
+        ),
+        "events": ",".join(event_names) if event_names else "none",
+    }
+
+
+def _has_startup_interaction(vision_state, audio_state, touch_state, safety_state, physical_state, events):
+    if safety_state and safety_state.get("is_triggered"):
+        return True
+    if touch_state and touch_state.get("touch_detected"):
+        return True
+    if physical_state and physical_state.get("physical_state") in ("being_carried", "shaking", "fallen"):
+        return True
+    if vision_state and vision_state.get("person_present"):
+        return True
+    if audio_state and (
+        audio_state.get("speech_detected")
+        or audio_state.get("beat_detected")
+        or audio_state.get("keyword", "none") != "none"
+        or audio_state.get("semantic_intent") in ("command", "command_stop", "environmental_play")
+    ):
+        return True
+    return any(bool(value) for value in events.values())
+
+
+def apply_startup_idle_hold(decision, start_time, now, vision_state, audio_state,
+                            touch_state, safety_state, physical_state, events):
+    if STARTUP_IDLE_SECONDS <= 0 or now - start_time >= STARTUP_IDLE_SECONDS:
+        return decision
+    if _has_startup_interaction(vision_state, audio_state, touch_state, safety_state,
+                                physical_state, events):
+        return decision
+
+    held = dict(decision)
+    held.update({
+        "M": "M4",
+        "action_code": "M4U0I0E1",
+        "action_name": ACTION_NAMES.get("M4U0I0E1", "待机"),
+        "E": 36.0,
+        "U": 15.0,
+        "I": 40.0,
+        "E_bit": 1,
+        "U_bit": 0,
+        "I_bit": 0,
+    })
+    debug = dict(held.get("debug", {}))
+    debug["source"] = "live startup-idle"
+    held["debug"] = debug
+    return held
+
+
 def start_audio_subprocess():
     """
     用subprocess启动audio_process_worker.py，作为完全独立的操作系统进程运行。
@@ -212,15 +399,27 @@ def start_dline_subprocess():
 
 
 def main():
+    display_enabled = os.environ.get("BOMBU_LIVE_HEADLESS", "0") != "1"
+    audio_enabled = os.environ.get("BOMBU_DISABLE_AUDIO", "0") != "1"
+    dline_enabled = os.environ.get("BOMBU_DISABLE_DLINE", "0") != "1"
+
     # 启动前清掉可能残留的旧状态文件，避免读到上一次运行遗留的过期数据
     for path in (AUDIO_STATE_FILE_PATH, DLINE_STATE_FILE_PATH):
         if os.path.exists(path):
             os.remove(path)
 
-    print("启动C线音频子进程...")
-    audio_process = start_audio_subprocess()
-    print("启动D线触觉/姿态子进程...")
-    dline_process = start_dline_subprocess()
+    if audio_enabled:
+        print("启动C线音频子进程...")
+        audio_process = start_audio_subprocess()
+    else:
+        print("跳过C线音频子进程(BOMBU_DISABLE_AUDIO=1)")
+        audio_process = None
+    if dline_enabled:
+        print("启动D线触觉/姿态子进程...")
+        dline_process = start_dline_subprocess()
+    else:
+        print("跳过D线硬件子进程(BOMBU_DISABLE_DLINE=1)，触摸可由键盘/外部状态文件提供")
+        dline_process = None
 
     # ---------- B线初始化(跟之前完全一致) ----------
     lb.ensure_face_landmarker_model()
@@ -228,7 +427,10 @@ def main():
 
     model = lb.YOLO(lb.MODEL_NAME)
 
-    face_base_options = lb.mp_tasks.BaseOptions(model_asset_path=lb.FACE_LANDMARKER_MODEL_PATH)
+    face_base_options = lb.mp_tasks.BaseOptions(
+        model_asset_path=lb.FACE_LANDMARKER_MODEL_PATH,
+        delegate=lb.mp_tasks.BaseOptions.Delegate.CPU,
+    )
     face_landmarker_options = lb.mp_vision.FaceLandmarkerOptions(
         base_options=face_base_options,
         running_mode=lb.mp_vision.RunningMode.VIDEO,
@@ -239,7 +441,10 @@ def main():
     )
     face_landmarker = lb.mp_vision.FaceLandmarker.create_from_options(face_landmarker_options)
 
-    pose_base_options = lb.mp_tasks.BaseOptions(model_asset_path=lb.POSE_LANDMARKER_MODEL_PATH)
+    pose_base_options = lb.mp_tasks.BaseOptions(
+        model_asset_path=lb.POSE_LANDMARKER_MODEL_PATH,
+        delegate=lb.mp_tasks.BaseOptions.Delegate.CPU,
+    )
     pose_landmarker_options = lb.mp_vision.PoseLandmarkerOptions(
         base_options=pose_base_options,
         running_mode=lb.mp_vision.RunningMode.VIDEO,
@@ -253,8 +458,9 @@ def main():
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         print("摄像头打不开，检查设备连接或索引号")
-        audio_process.terminate()
-        dline_process.terminate()
+        for proc in (audio_process, dline_process):
+            if proc is not None:
+                proc.terminate()
         return
 
     tracker = lb.PrimaryUserTracker()
@@ -268,23 +474,44 @@ def main():
     dline_reader = DLineStateReader(DLINE_STATE_FILE_PATH)
 
     start_time = time.time()
-    cv2.namedWindow("Bombu Live Demo", cv2.WINDOW_NORMAL)
+    if display_enabled:
+        cv2.namedWindow("Bombu Live Demo", cv2.WINDOW_NORMAL)
 
-    print("按 q 退出（先点一下摄像头画面窗口，确保它拿到键盘焦点，再按q）")
-    print("如果q没反应，可以在终端按 Ctrl+C 强制退出")
+    if display_enabled:
+        print("按 q 退出（先点一下摄像头画面窗口，确保它拿到键盘焦点，再按q）")
+        print("如果q没反应，可以在终端按 Ctrl+C 强制退出")
+    else:
+        print("无预览窗口模式(BOMBU_LIVE_HEADLESS=1)，按 Ctrl+C 退出")
+    if KEYBOARD_TOUCH_ENABLED:
+        print("键盘触摸: 1=head tap, 2=hand tap, 3=belly tap, "
+              "4=head pat, 5=hand pat, 6=belly pat, "
+              "7=head hold, 8=hand hold, 9=belly hold")
     print("C线/D线的子进程还没就绪时，对应字段会是初始占位值，就绪后才会有真实数据\n")
 
     try:
-        _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
-                  gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
-                  decision_engine, audio_reader, dline_reader, start_time)
+        key_reader_context = TerminalKeyReader() if TERMINAL_KEYS_ENABLED else None
+        if key_reader_context is None:
+            _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+                      gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
+                      decision_engine, audio_reader, dline_reader, start_time, display_enabled,
+                      None)
+        else:
+            with key_reader_context as terminal_key_reader:
+                _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+                          gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
+                          decision_engine, audio_reader, dline_reader, start_time, display_enabled,
+                          terminal_key_reader)
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
     finally:
         print("正在关闭音频/触觉子进程...")
         for proc in (audio_process, dline_process):
+            if proc is None:
+                continue
             proc.terminate()
         for proc in (audio_process, dline_process):
+            if proc is None:
+                continue
             try:
                 proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
@@ -293,18 +520,21 @@ def main():
             if os.path.exists(path):
                 os.remove(path)
         cap.release()
-        cv2.destroyAllWindows()
+        if display_enabled:
+            cv2.destroyAllWindows()
         face_landmarker.close()
         pose_landmarker.close()
 
 
 def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
               gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
-              decision_engine, audio_reader, dline_reader, start_time):
+              decision_engine, audio_reader, dline_reader, start_time, display_enabled=True,
+              terminal_key_reader=None):
     prev_identity_version = tracker.identity_version
     last_timestamp_ms = -1
     last_state_print_time = 0.0
     prev_gesture = "none"  # 用于判断gesture是不是刚变成wave/reach(边沿触发，喂给决策引擎的events)
+    keyboard_touch = KeyboardTouchEmulator(KEYBOARD_TOUCH_HOLD_SECONDS)
 
     while True:
         ret, frame = cap.read()
@@ -314,6 +544,12 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         frame_height, frame_width = frame.shape[:2]
         now = time.time()
+        terminal_keys = terminal_key_reader.read_available() if terminal_key_reader is not None else []
+        if any(key in ("q", "\x1b") for key in terminal_keys):
+            break
+        if KEYBOARD_TOUCH_ENABLED:
+            for key in terminal_keys:
+                keyboard_touch.handle_key(key, now)
 
         raw_timestamp_ms = int((now - start_time) * 1000)
         timestamp_ms = max(raw_timestamp_ms, last_timestamp_ms + 1)
@@ -403,7 +639,9 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         # ---------- 决策引擎：喂入VisionState + 真实的AudioState(C线) + TouchState/SafetyState(D线) ----------
         audio_state, audio_events = audio_reader.read()
-        touch_state, safety_state, physical_state = dline_reader.read()
+        dline_touch_state, safety_state, physical_state = dline_reader.read()
+        keyboard_touch_state = keyboard_touch.read(now)
+        touch_state = merge_touch_state(dline_touch_state, keyboard_touch_state)
 
         gesture_just_detected = gesture in ("wave", "reach") and prev_gesture not in ("wave", "reach")
         prev_gesture = gesture
@@ -414,6 +652,13 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         decision = decision_engine.update(vision_state, audio_state, touch_state=touch_state,
                                            safety_state=safety_state, physical_state=physical_state,
                                            events=events, now=now)
+        decision["debug"] = build_decision_debug(
+            vision_state, audio_state, touch_state, physical_state, events
+        )
+        decision = apply_startup_idle_hold(
+            decision, start_time, now, vision_state, audio_state, touch_state,
+            safety_state, physical_state, events
+        )
 
         # 把决策结果写给Isaac仿真进程(sim/bangboo_head_sim.py)消费；
         # 没有仿真进程在跑时这个写入也无害(只是一个小JSON文件被反复覆盖)
@@ -478,6 +723,9 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             cv2.putText(frame, "!! SAFETY_OVERRIDE (跌落/安全事件) !!", (10, 260),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
+        if not display_enabled:
+            continue
+
         cv2.imshow("Bombu Live Demo", frame)
 
         if cropped_display is not None and cropped_display.size > 0:
@@ -486,6 +734,8 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q") or key == 27:
             break
+        if KEYBOARD_TOUCH_ENABLED and key != 255:
+            keyboard_touch.handle_key(chr(key), now)
         try:
             if cv2.getWindowProperty("Bombu Live Demo", cv2.WND_PROP_VISIBLE) < 1:
                 break

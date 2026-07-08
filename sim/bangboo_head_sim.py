@@ -25,8 +25,11 @@
 """
 
 import argparse
+import json
 import os
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -63,6 +66,38 @@ from sim.action_motion_library import ActionMotionLibrary  # noqa: E402
 from sim.decision_command_io import DecisionReader, DECISION_STATE_PATH  # noqa: E402
 
 DEFAULT_USD = os.path.join(REPO_ROOT, "sim", "assets", "small_head_ear", "usd", "small_head_ear.usd")
+DLINE_STATE_PATH = os.environ.get("BOMBU_DLINE_STATE_PATH", "bombu_dline_state.json")
+SIM_KEYBOARD_TOUCH_ENABLED = os.environ.get("BOMBU_SIM_KEYBOARD_TOUCH", "0") == "1"
+KEYBOARD_TOUCH_HOLD_SECONDS = float(os.environ.get("BOMBU_KEYBOARD_TOUCH_HOLD_SECONDS", "1.0"))
+
+NO_TOUCH_STATE = {
+    "touch_detected": False,
+    "touch_type": "none",
+    "touch_area": "unknown",
+    "duration_ms": 0,
+}
+
+DEFAULT_PHYSICAL_STATE = {
+    "being_moved": False,
+    "shake_detected": False,
+    "body_posture": "unknown",
+    "fall_detected": False,
+    "physical_state": "idle",
+}
+
+DEFAULT_SAFETY_STATE = {"is_triggered": False}
+
+KEYBOARD_TOUCH_MAP = {
+    "1": ("tap", "head", 120),
+    "2": ("tap", "hand", 120),
+    "3": ("tap", "belly", 120),
+    "4": ("pat", "head", 360),
+    "5": ("pat", "hand", 360),
+    "6": ("pat", "belly", 360),
+    "7": ("hold", "head", 1000),
+    "8": ("hold", "hand", 1000),
+    "9": ("hold", "belly", 1000),
+}
 
 # 特殊通道的中文含义(ACTION_NAMES里只有32种母型)
 SPECIAL_ACTION_NAMES = {
@@ -128,6 +163,121 @@ def kind_ascii(kind_cn):
 def phase_ascii(phase_cn):
     return PHASE_ASCII.get(phase_cn, _ascii_fallback(phase_cn, "unknown"))
 
+
+def _atomic_write_json(path, data):
+    dir_name = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=dir_name, prefix=".bombu_sim_dline_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
+
+def _short_ascii(value, limit=76):
+    text = str(value or "")
+    text = text.encode("ascii", "ignore").decode("ascii").strip()
+    if len(text) > limit:
+        return text[:limit - 3] + "..."
+    return text
+
+
+class SimTouchStateWriter:
+    """Writes keyboard touch events in the same JSON shape as imu_touch_process_worker.py."""
+
+    def __init__(self, path, hold_seconds):
+        self._path = path
+        self._hold_seconds = hold_seconds
+        self._touch_state = dict(NO_TOUCH_STATE)
+        self._touch_expires_at = None
+        self._flush()
+
+    def trigger(self, key, now):
+        touch_type, touch_area, duration_ms = KEYBOARD_TOUCH_MAP[key]
+        self._touch_state = {
+            "touch_detected": True,
+            "touch_type": touch_type,
+            "touch_area": touch_area,
+            "duration_ms": duration_ms,
+        }
+        self._touch_expires_at = now + self._hold_seconds
+        self._flush()
+        print(f"[sim-touch] key={key} -> {touch_type}({touch_area})", flush=True)
+
+    def maybe_decay(self, now):
+        if self._touch_expires_at is not None and now >= self._touch_expires_at:
+            self._touch_state = dict(NO_TOUCH_STATE)
+            self._touch_expires_at = None
+            self._flush()
+
+    def _flush(self):
+        payload = {
+            "touch_state": self._touch_state,
+            "physical_state": dict(DEFAULT_PHYSICAL_STATE),
+            "safety_state": dict(DEFAULT_SAFETY_STATE),
+            "written_at": time.time(),
+        }
+        _atomic_write_json(self._path, payload)
+
+
+class IsaacKeyboardTouchBridge:
+    """Captures number keys from the IsaacSim window and forwards them as touch events."""
+
+    def __init__(self, writer):
+        self._writer = writer
+        self._subscription = None
+        self._input = None
+        try:
+            import carb.input
+            import omni.appwindow
+
+            app_window = omni.appwindow.get_default_app_window()
+            keyboard = app_window.get_keyboard() if app_window is not None else None
+            if keyboard is None:
+                print("[sim-touch] Isaac keyboard unavailable; touch keys disabled", flush=True)
+                return
+            self._input = carb.input.acquire_input_interface()
+            self._subscription = self._input.subscribe_to_keyboard_events(keyboard, self._on_keyboard_event)
+            print("[sim-touch] Isaac window keys enabled: 1/2/3 tap, 4/5/6 pat, 7/8/9 hold", flush=True)
+        except Exception as exc:
+            print(f"[sim-touch] failed to enable Isaac keyboard touch: {exc}", flush=True)
+
+    def maybe_decay(self, now):
+        self._writer.maybe_decay(now)
+
+    def _on_keyboard_event(self, event):
+        if not self._is_press_event(event):
+            return True
+        key = self._event_key(event)
+        if key in KEYBOARD_TOUCH_MAP:
+            self._writer.trigger(key, time.monotonic())
+        return True
+
+    @staticmethod
+    def _is_press_event(event):
+        event_type = getattr(event, "type", None)
+        type_name = str(event_type)
+        enum_name = getattr(event_type, "name", "")
+        return "KEY_PRESS" in type_name or enum_name == "KEY_PRESS"
+
+    @staticmethod
+    def _event_key(event):
+        input_value = getattr(event, "input", "")
+        candidates = [
+            str(input_value),
+            getattr(input_value, "name", ""),
+            getattr(input_value, "value", ""),
+        ]
+        for raw in candidates:
+            text = str(raw)
+            for key in KEYBOARD_TOUCH_MAP:
+                if text == key or text.endswith(f"KEY_{key}") or text.endswith(f"NUMPAD_{key}"):
+                    return key
+        return None
+
 # ---------- 执行器配置（跟踪偏软/偏硬改这里） ----------
 # 注意阻尼不能给大：受惊抗议等快动作峰值角速度~11rad/s，阻尼产生的反向力矩
 # 会吃掉effort上限(实测阻尼2.0时跟踪误差18度)，高速动画需要低阻尼+较高刚度
@@ -161,7 +311,7 @@ class ActionInfoPanel:
         self._window = ui.Window(
             "Action State",
             width=620,
-            height=295,
+            height=455,
             position_x=16,
             position_y=64,
             dockPreference=ui.DockPreference.DISABLED,
@@ -177,6 +327,12 @@ class ActionInfoPanel:
                 self._target_code = ui.Label("Target: ...", height=25, style=label_style)
                 self._target_kind = ui.Label("Target kind: ...", height=25, style=label_style)
                 self._eui = ui.Label("EUI: ...", height=23, style=dim_style)
+                self._source = ui.Label("Source: ...", height=22, style=dim_style)
+                self._vision = ui.Label("Vision: ...", height=22, style=dim_style)
+                self._audio = ui.Label("Audio: ...", height=22, style=dim_style)
+                self._asr = ui.Label("ASR: ...", height=22, style=dim_style)
+                self._touch = ui.Label("Touch: ...", height=22, style=dim_style)
+                self._events = ui.Label("Events: ...", height=22, style=dim_style)
         print("[sim] Action State panel created (ASCII HUD)")
 
     def update(self, playing_code, kind_cn, phase_cn, played_seconds,
@@ -197,6 +353,18 @@ class ActionInfoPanel:
                               f"I={decision.get('I', 0):.1f}({decision.get('I_bit', 0)})")
         else:
             self._eui.text = "Mode: fixed_code"
+        debug = decision.get("debug", {}) if decision is not None else {}
+        if not isinstance(debug, dict):
+            debug = {}
+        self._source.text = f"Source: {_short_ascii(debug.get('source'), 48)}"
+        self._vision.text = f"Vision: {_short_ascii(debug.get('vision'), 86)}"
+        self._audio.text = f"Audio: {_short_ascii(debug.get('audio'), 86)}"
+        asr = debug.get("asr") if isinstance(debug.get("asr"), dict) else {}
+        asr_text_len = asr.get("text_len", 0) if asr else 0
+        asr_text = _short_ascii(asr.get("text", ""), 54) if asr else ""
+        self._asr.text = f"ASR: len={asr_text_len} text={asr_text}"
+        self._touch.text = f"Touch: {_short_ascii(debug.get('touch'), 86)}"
+        self._events.text = f"Events: {_short_ascii(debug.get('events'), 86)}"
 
 
 def build_scene(usd_path):
@@ -260,6 +428,11 @@ def main():
         print(f"[sim] 监听命令文件: {os.path.abspath(DECISION_STATE_PATH)}")
 
     info_panel = None if args_cli.headless else ActionInfoPanel()
+    keyboard_touch_bridge = None
+    if not args_cli.headless and SIM_KEYBOARD_TOUCH_ENABLED:
+        touch_writer = SimTouchStateWriter(DLINE_STATE_PATH, KEYBOARD_TOUCH_HOLD_SECONDS)
+        keyboard_touch_bridge = IsaacKeyboardTouchBridge(touch_writer)
+        print(f"[sim-touch] writing touch state to: {os.path.abspath(DLINE_STATE_PATH)}", flush=True)
 
     joint_targets_isaac = torch.zeros((1, len(isaac_joint_names)), device=sim.device)
 
@@ -273,6 +446,9 @@ def main():
     decision = None
 
     while simulation_app.is_running():
+        if keyboard_touch_bridge is not None:
+            keyboard_touch_bridge.maybe_decay(time.monotonic())
+
         if step_count % DECIMATION == 0:
             if args_cli.fixed_code:
                 code = args_cli.fixed_code

@@ -31,6 +31,8 @@ import torch
 import line_c_dev as lc
 
 STATE_FILE_PATH = os.environ.get("BOMBU_AUDIO_STATE_PATH", "bombu_audio_state.json")
+LIGHTWEIGHT_AUDIO = os.environ.get("BOMBU_AUDIO_LIGHTWEIGHT", "0") == "1"
+DISABLE_INTENT = os.environ.get("BOMBU_DISABLE_INTENT", "0") == "1"
 
 STALE_RESET_SECONDS = 5.0  # 说完话超过这么久没有新的语音结果，就把展示状态重置回中性值
                             # (asr_text=""/keyword="none"/semantic_intent="unknown"等)。
@@ -102,11 +104,20 @@ def main():
     print(f"[音频进程] 状态文件路径: {os.path.abspath(STATE_FILE_PATH)}")
     print("[音频进程] 加载Silero VAD模型...")
     vad_model = lc.load_silero_vad()
-    print("[音频进程] 加载SenseVoice ASR模型(如果本地没缓存，会从ModelScope下载权重)...")
-    asr_model = lc.load_asr_model()
-    print("[音频进程] 加载bge-small-zh-v1.5语义意图分类模型(如果本地没缓存，会从ModelScope下载权重)...")
-    intent_model = lc.load_intent_model()
-    intent_classifier = lc.IntentClassifier(intent_model)
+    if LIGHTWEIGHT_AUDIO:
+        asr_model = None
+        intent_classifier = None
+        print("[音频进程] 轻量音频模式：跳过ASR/语义模型，只使用VAD、巨响和节拍检测")
+    else:
+        print("[音频进程] 加载SenseVoice ASR模型(如果本地没缓存，会从ModelScope下载权重)...")
+        asr_model = lc.load_asr_model()
+        if DISABLE_INTENT:
+            intent_classifier = None
+            print("[音频进程] 跳过语义意图模型(BOMBU_DISABLE_INTENT=1)，保留ASR和关键词检测")
+        else:
+            print("[音频进程] 加载bge-small-zh-v1.5语义意图分类模型(如果本地没缓存，会从ModelScope下载权重)...")
+            intent_model = lc.load_intent_model()
+            intent_classifier = lc.IntentClassifier(intent_model)
     print("[音频进程] 全部模型加载完成，开始监听麦克风\n")
 
     writer = _StateWriter(STATE_FILE_PATH)
@@ -122,6 +133,10 @@ def main():
     import sounddevice as sd
 
     audio_queue = queue.Queue()
+    audio_input_device, input_sample_rate, input_blocksize = lc.get_audio_stream_config()
+    if audio_input_device is not None:
+        print(f"[音频进程] 使用麦克风设备: {audio_input_device}")
+    print(f"[音频进程] 输入采样率: {input_sample_rate}Hz -> 处理采样率: {lc.SAMPLE_RATE}Hz")
 
     def audio_callback(indata, frames, time_info, status):
         if status:
@@ -129,15 +144,16 @@ def main():
         audio_queue.put(indata[:, 0].copy())
 
     with sd.InputStream(
-        samplerate=lc.SAMPLE_RATE,
+        device=audio_input_device,
+        samplerate=input_sample_rate,
         channels=1,
         dtype="float32",
-        blocksize=lc.FRAME_SIZE,
+        blocksize=input_blocksize,
         callback=audio_callback,
     ):
         try:
             while True:
-                frame_audio = audio_queue.get()
+                frame_audio = lc.convert_input_audio_frame(audio_queue.get(), input_sample_rate)
                 now = time.time()
 
                 is_loud_noise, noise_debug = loud_noise_detector.update(frame_audio, now)
@@ -161,20 +177,26 @@ def main():
                     writer.update_continuous(speech_detected=True, beat_detected=beat_detected)
 
                 elif event in ("speech_end", "speech_end_forced"):
-                    audio_segment = detector.get_buffered_audio()
                     speech_directed = lc.judge_speech_directed_to_robot()
-
-                    asr_text, speech_emotion = lc.transcribe_audio(asr_model, audio_segment)
-
                     keyword = "none"
                     intent_label, intent_confidence = "unknown", 0.0
-                    if asr_text:
-                        keyword = lc.detect_keyword(asr_text)
-                        intent_label, intent_confidence = intent_classifier.classify(asr_text)
-                        print(f"    [ASR] \"{asr_text}\"  speech_emotion={speech_emotion}  "
-                              f"keyword={keyword}  semantic_intent={intent_label}({intent_confidence:.2f})")
+
+                    if LIGHTWEIGHT_AUDIO:
+                        asr_text = ""
+                        speech_emotion = "unknown"
+                        print("    [VAD] speech_end，轻量模式未做ASR")
                     else:
-                        print("    [ASR] (空/识别失败/片段太短)")
+                        audio_segment = detector.get_buffered_audio()
+                        asr_text, speech_emotion = lc.transcribe_audio(asr_model, audio_segment)
+
+                        if asr_text:
+                            keyword = lc.detect_keyword(asr_text)
+                            if intent_classifier is not None:
+                                intent_label, intent_confidence = intent_classifier.classify(asr_text)
+                            print(f"    [ASR] \"{asr_text}\"  speech_emotion={speech_emotion}  "
+                                  f"keyword={keyword}  semantic_intent={intent_label}({intent_confidence:.2f})")
+                        else:
+                            print("    [ASR] (空/识别失败/片段太短)")
 
                     writer.update_continuous(
                         speech_detected=False,

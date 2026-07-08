@@ -24,6 +24,7 @@ DEFAULT_DECISION = {
     "M": "M4",
     "E": 36.0, "U": 15.0, "I": 40.0,
     "E_bit": 1, "U_bit": 0, "I_bit": 0,
+    "debug": {},
     "timestamp": 0.0,
 }
 
@@ -37,6 +38,7 @@ def write_decision(decision, path=DECISION_STATE_PATH):
         "E": decision.get("E", 0.0), "U": decision.get("U", 0.0), "I": decision.get("I", 0.0),
         "E_bit": decision.get("E_bit", 0), "U_bit": decision.get("U_bit", 0),
         "I_bit": decision.get("I_bit", 0),
+        "debug": decision.get("debug", {}),
         "timestamp": time.time(),
     }
     dir_name = os.path.dirname(os.path.abspath(path)) or "."

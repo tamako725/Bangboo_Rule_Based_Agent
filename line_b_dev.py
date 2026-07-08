@@ -50,10 +50,15 @@ from collections import deque
 import cv2
 import numpy as np
 import mediapipe as mp
-from deepface import DeepFace
 from mediapipe.tasks import python as mp_tasks
 from mediapipe.tasks.python import vision as mp_vision
 from ultralytics import YOLO
+
+DISABLE_DEEPFACE = os.environ.get("BOMBU_DISABLE_DEEPFACE", "0") == "1"
+if DISABLE_DEEPFACE:
+    DeepFace = None
+else:
+    from deepface import DeepFace
 
 # ---------- B.2 配置区 ----------
 AREA_THRESHOLD = 0.1# 主用户检测框在图像中的最低占比阈值
@@ -365,6 +370,10 @@ class EmotionRecognizer:
         每帧调用一次。face_crop_bgr 为None时代表这一帧没检测到人脸。
         返回当前平滑后的情绪标签。
         """
+        if DeepFace is None:
+            self.current_emotion = "unknown"
+            return self.current_emotion
+
         if face_crop_bgr is None or face_crop_bgr.size == 0:
             # 没有人脸，不产生新的投票样本，但已有的窗口历史继续保留一小段时间，
             # 直接让多数投票结果自然过期，不做特殊处理
