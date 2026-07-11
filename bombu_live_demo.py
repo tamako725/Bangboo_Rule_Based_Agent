@@ -297,36 +297,40 @@ def _short_text(text, limit=36):
 
 def build_decision_debug(vision_state, audio_state, touch_state, physical_state, events):
     keyword = audio_state.get("keyword", "none")
-    keyword_debug = "hit" if keyword != "none" else "none"
+    keyword_debug = keyword if keyword != "none" else "无/none"
     asr_text = audio_state.get("asr_text", "")
     event_names = [name for name, active in events.items() if active]
+    person = _bit(vision_state.get("person_present"))
+    primary = _bit(vision_state.get("primary_user_detected"))
+    eye_contact = _bit(vision_state.get("eye_contact"))
+    gesture = vision_state.get("gesture", "unknown")
+    distance = f"{vision_state.get('distance_level', 'unknown')}/{vision_state.get('distance_trend', 'unknown')}"
+    speech = _bit(audio_state.get("speech_detected"))
+    beat = _bit(audio_state.get("beat_detected"))
+    intent = audio_state.get("semantic_intent", "unknown")
+    touch_detected = _bit(touch_state.get("touch_detected"))
+    touch_type = touch_state.get("touch_type", "none")
+    touch_area = touch_state.get("touch_area", "unknown")
+    physical = physical_state.get("physical_state", "idle")
     return {
-        "source": "live",
+        "source": "实时交互 live realtime",
         "vision": (
-            f"person={_bit(vision_state.get('person_present'))} "
-            f"primary={_bit(vision_state.get('primary_user_detected'))} "
-            f"eye={_bit(vision_state.get('eye_contact'))} "
-            f"gesture={vision_state.get('gesture', 'unknown')} "
-            f"dist={vision_state.get('distance_level', 'unknown')}/"
-            f"{vision_state.get('distance_trend', 'unknown')}"
+            f"视觉: 有人={person} 主用户={primary} 对视={eye_contact} 手势={gesture} 距离={distance} | "
+            f"vision: person={person} primary={primary} eye={eye_contact} gesture={gesture} distance={distance}"
         ),
         "audio": (
-            f"speech={_bit(audio_state.get('speech_detected'))} "
-            f"beat={_bit(audio_state.get('beat_detected'))} "
-            f"kw={keyword_debug} "
-            f"intent={audio_state.get('semantic_intent', 'unknown')}"
+            f"音频: 说话={speech} 节拍={beat} 关键词={keyword_debug} 意图={intent} | "
+            f"audio: speech={speech} beat={beat} keyword={keyword} intent={intent}"
         ),
         "asr": {
             "text_len": len(asr_text),
             "text": _short_text(asr_text),
         },
         "touch": (
-            f"touch={_bit(touch_state.get('touch_detected'))} "
-            f"{touch_state.get('touch_type', 'none')}"
-            f"({touch_state.get('touch_area', 'unknown')}) "
-            f"phys={physical_state.get('physical_state', 'idle')}"
+            f"触摸: 触发={touch_detected} {touch_type}({touch_area}) 姿态={physical} | "
+            f"touch: detected={touch_detected} {touch_type}({touch_area}) physical={physical}"
         ),
-        "events": ",".join(event_names) if event_names else "none",
+        "events": ",".join(event_names) if event_names else "无/none",
     }
 
 
@@ -370,7 +374,7 @@ def apply_startup_idle_hold(decision, start_time, now, vision_state, audio_state
         "I_bit": 0,
     })
     debug = dict(held.get("debug", {}))
-    debug["source"] = "live startup-idle"
+    debug["source"] = "启动待机保持 startup-idle"
     held["debug"] = debug
     return held
 

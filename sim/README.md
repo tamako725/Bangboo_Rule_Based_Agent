@@ -11,24 +11,28 @@
 回放模式:  sim/replay_decision_driver.py（预设感知剧本/手动动作码）──┘        │
                                                                              ▼
                                               sim/bangboo_head_sim.py（Isaac Sim，轮询读取）
-                                              动作库 → 0.4s贝塞尔混合切换 → PD位置控制 → 7关节
+                                              动作库 → 空间注视叠加 → 贝塞尔混合 → PD位置控制 → 7关节
 ```
 
 - 决策结果通过 JSON 文件传递（沿用本仓库既有的原子写+轮询模式），仿真端不区分命令来自实时还是回放。
-- 动作库（`action_motion_library.py`）已接入 `assets/motion/动画/` 的 9 个动作：
-  三段式动画为待机(M4U0I0E1，安静陪伴M4U0I1E1复用)、犯困睡觉(M4U0I0E0)、
+- 动作库（`action_motion_library.py`）已接入 `assets/motion/动画/` 的 13 个动作：
+  三段式动画为待机(M4U0I0E1)、安静陪伴(M4U0I1E1)、睡觉(M4U0I0E0)、半梦半醒(M4U0I1E0)、
   开心撒娇热烈欢迎(M2U0I1E1)、受惊生气抗议(M2U1I0E1)、戒备偷看(M2U1I1E0)；
   连贯动画为主动邀请关注(M1U0I1E1)、低强度接收(M2U0I0E0)、短促确认(M2U0I0E1)、
-  温柔回应(M2U0I1E0)。三段式动作按"渐入→循环→渐出"相位状态机播放：
+  温柔回应(M2U0I1E0)、害羞慌张(M2U1I1E1)、装睡偷看(M4U1I1E0)。
+  三段式动作按"渐入→循环→渐出"相位状态机播放：
   切入播渐入后无缝进循环；首尾不闭合的循环段自动裁切出闭合周期播放，避免回绕抖动；
   连贯动画播完整段后自动贝塞尔切回待机；同一个外部动作码保持不变时不会重复触发；
   待机/安静陪伴切到睡觉时使用 5s 入睡过渡，待机 loop 幅度逐渐收小，同时贝塞尔叠加睡觉渐入；
   切出先播完渐出再过渡到下一个动作（渐出期间决策再变以最新为准）；
   SAFETY_OVERRIDE/COMMAND_STOP 跳过渐出立即打断。
-  其余 22 种母型 + 2 个特殊通道按 M/E/U/I 语义生成固定姿态（`POSE_OVERRIDES` 可精调），
+  其余 19 种母型 + 2 个特殊通道按 M/E/U/I 语义生成固定姿态（`POSE_OVERRIDES` 可精调），
   有新动画资产后往 `MOTION_GROUPS` 或 `SINGLE_MOTIONS` 加一个条目即可接入。
 - 切换混合：普通切换 0.4s 三次贝塞尔缓动，渐出接缝/紧急打断 0.15s，全程无目标跳变
   （自检保证切换速度不超过动画资产本身的最快动作）。
+- 空间注视（`spatial_attention.py`）：根据人工确认的任务帧，用人脸 Marker 的实时方向替换
+  BVH 中固定的目标方向，同时保留点头、侧倾、偷看和耳朵表演。`M3U0I1E1` 不参与空间对齐；
+  安静陪伴会在人脸和附近随机偏移点之间间歇漂移。
 
 ## 文件
 
@@ -38,6 +42,7 @@
 | `assets/small_head_ear/` | 整理后的 URDF/mesh 和转换出的 USD |
 | `bvh_motion.py` | BVH→7关节目标转换（Blender→Isaac 坐标映射，含耳朵；可单独运行自检） |
 | `action_motion_library.py` | action_code→关节轨迹 + 切换混合（可单独运行自检） |
+| `spatial_attention.py` | 人脸目标方向、确认帧掩码和安静陪伴漂移调度（纯 NumPy，可单测） |
 | `decision_command_io.py` | 决策 JSON 命令桥（写端/读端共用） |
 | `replay_decision_driver.py` | 回放驱动（剧本模式/手动动作码模式） |
 | `interactive_driver.py` | 交互式驱动（终端按键实时切换动作） |
@@ -75,6 +80,12 @@ python sim/bangboo_head_sim.py --headless --max_steps 600 --fixed_code M2U1I1E1
 
 # 指定 USD：默认使用 sim/assets/small_head_ear/usd/small_head_ear.usd
 python sim/bangboo_head_sim.py --usd /path/to/model.usd
+
+# 指定人脸Marker初始世界坐标；默认是 0.65 0.0 0.48（米）
+python sim/bangboo_head_sim.py --face_target 0.65 0.20 0.55
+
+# 对照原始BVH，不创建Marker也不叠加空间注视
+python sim/bangboo_head_sim.py --disable_face_target
 ```
 
 要点：
@@ -84,6 +95,27 @@ python sim/bangboo_head_sim.py --usd /path/to/model.usd
   `interactive_driver.py`、`replay_decision_driver.py` 或 `bombu_live_demo.py` 写入。
 - `--headless` 下跳过渲染，只用于冒烟测试或 CI 式检查。
 - 如需让写端和读端使用其他命令文件，设置同一个 `BOMBU_DECISION_STATE_PATH`。
+- 人脸 Marker 默认显示为橙色球。Isaac 窗口聚焦时，`W/S` 前后移动、`A/D` 左右移动、
+  `Q/E` 上下移动、`C` 恢复启动坐标，每次移动 `0.05m`。
+- 动作面板默认放在 Isaac 右侧工具区；可用 `BOMBU_HUD_X`、`BOMBU_HUD_Y` 调整浮窗位置，
+  或设置 `BOMBU_DISABLE_HUD=1` 关闭浮窗。
+
+空间动作采用运行时逻辑切分，不改写原 BVH。当前人工确认的局部帧边界如下：
+
+| 动作 | 空间任务帧 |
+| --- | --- |
+| `M1U0I1E1` | 10-27 转向，103-120 转开；第二拍使用对应的 130-147、223-240 |
+| `M2U0I0E0` | 80-95 转向，125-140 退出 |
+| `M2U0I0E1` | 80-100 转向，101-130 锁定，130-171 退出 |
+| `M2U0I1E0` | 40-55 转向，55-150 围绕目标表演，150-165 退出 |
+| `M2U0I1E1` | 三段动作均围绕当前人脸方向表演 |
+| `M2U1I1E0` | 0-13 首次转向；后续转开与多次小幅偷看按源 yaw 进度重定向 |
+| `M2U1I1E1` | 0-9 确定方向，116-137 退出 |
+| `M4U1I1E0` | 106-152、316-459 两次转向再转开的偷看 |
+
+转向/退出区间使用源 BVH 的 yaw 进度替换目标基准，锁定区间保留相对目标的表演残差；
+因此点头、侧倾、耳朵以及“转开”的方向和节奏不会被目标跟随覆盖。`M3U0I1E1` 不做空间对齐；
+`M4U0I1E1` 会间歇看向附近随机位置，再用贝塞尔曲线漂移回人脸。
 
 #### `python sim/interactive_driver.py`
 
@@ -122,6 +154,37 @@ python sim/bangboo_head_sim.py
 python sim/replay_decision_driver.py           # 播一轮
 python sim/replay_decision_driver.py --loop    # 循环播放
 ```
+
+查看并调用7条睡眠唤醒剧本：
+
+```bash
+python sim/replay_decision_driver.py --list-stories
+python sim/replay_decision_driver.py --story wake-peaceful
+
+# 交互模式：启动后直接按1-7选择剧本，不需要回车
+python sim/replay_decision_driver.py --interactive
+
+# GPU同时运行其他训练、可视仿真低于实时速度时，用慢速回放保证动画完整
+python sim/replay_decision_driver.py --interactive --speed 0.6
+```
+
+| 剧本名 | 场景 |
+| --- | --- |
+| `wake-natural` | 自然醒来 |
+| `wake-peaceful` | 轻声呼叫或缓慢靠近 |
+| `wake-touch` | 轻柔触摸唤醒 |
+| `wake-startle-noise` | 巨响惊醒并确认安全 |
+| `wake-startle-approach` | 用户突然贴近 |
+| `wake-physical` | 抱起后进一步晃动 |
+| `wake-safety` | 安全强制唤醒和恢复 |
+
+`wake-positive` 保留为 `wake-peaceful` 的兼容别名。命名剧本播放一次后退出驱动，
+仿真保持最后一个动作；命名剧本不接受 `--loop`，避免结尾直接跳回睡觉。
+
+交互模式按键：`1`~`7` 分别调用上表七条剧本；播放期间可以直接按另一个数字切换；
+`0` 中止并回到待机，`r` 重播上次剧本，`h` 重绘帮助，`q` 退出并保留当前动作。
+若当前处于 `E1+I1` 高兴奋状态，选择新剧本时会先经过约5秒待机，再进入睡觉，
+避免高兴奋状态直接切到睡觉。
 
 ### 2. 交互式按键控制（推荐用来自由试各种切换）
 
@@ -174,6 +237,8 @@ GUI 模式下仿真窗口里会有一个 `Action State` 浮窗（headless 自动
 - `Kind`：动作类型（three-part BVH / single BVH / alias / static pose / special）；
 - `Phase`：当前阶段（entry / single-play / loop / exit / idle-to-sleep / static）；
 - `Target`：决策当前要求切换到的目标动作，过渡期间可能不同于 `Action`；
+- `Attention`：空间注视模式、权重、当前BVH局部帧和目标 pitch/yaw；
+- `Face target`：人脸 Marker 当前世界坐标；
 - `EUI`：决策引擎的 M 通道和 E/U/I 数值，固定码模式显示 `Mode: fixed_code`。
 
 浮窗文本刻意使用 ASCII，避免不同 Isaac Kit 环境中中文标题显示成 `????` 或 Label 空白。
@@ -215,7 +280,7 @@ python sim/bangboo_head_sim.py --headless --max_steps 600 --fixed_code M2U1I1E1
 
 ## 已知限制
 
-- 32 种动作母型里 22 种还是"固定姿态占位"，有新动画资产后往
+- 32 种动作母型里 19 种还是"固定姿态占位"，有新动画资产后往
   `MOTION_GROUPS` 或 `SINGLE_MOTIONS` 加条目接入，或在 `POSE_OVERRIDES` 精调姿态。
 - 耳朵的 BVH 映射符号未经视觉标定（脖子部分是已验证的）。
 - headless 模式跳过渲染（`sim.step(render=False)`），只用于冒烟测试；

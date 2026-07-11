@@ -1,12 +1,14 @@
 """
 动作库：把 decision_engine 输出的 action_code 映射成7关节目标轨迹（纯numpy，无Isaac依赖）。
 
-动画接入（assets/motion/动画/ 下的9个动作资产，全部已接入）：
-    三段式：M4U0I0E1 待机       M4U0I0E0 犯困睡觉    M2U0I1E1 开心撒娇热烈欢迎
-           M2U1I0E1 受惊生气抗议  M2U1I1E0 戒备偷看
+当前动画映射（assets/motion/动画/）：
+    三段式：M4U0I0E1 待机       M4U0I0E0 睡觉        M4U0I1E0 半梦半醒
+           M4U0I1E1 安静陪伴
+           M2U0I1E1 开心撒娇热烈欢迎  M2U1I0E1 受惊生气抗议
+           M2U1I1E0 戒备偷看
     连贯动画：M1U0I1E1 主动邀请关注  M2U0I0E0 低强度接收
              M2U0I0E1 短促确认      M2U0I1E0 温柔回应
-    M4U0I1E1(安静陪伴) 复用待机动画（M4空闲随机切换会在这几个码之间轮换）。
+             M2U1I1E1 害羞慌张      M4U1I1E0 装睡偷看
     每组动画 = 渐入(entry) + 循环(loop) + 渐出(exit) 三段，相位状态机：
         切入 -> 播一遍渐入 -> 无缝进入循环（资产的段边界帧是连续的）
         循环 -> 在loop段内部裁切出首尾闭合周期播放，避免回绕跳变
@@ -18,7 +20,7 @@
     所有BVH段的相对旋转都以"待机渐入第0帧"为全局静止基准（循环/渐出段的
     第0帧在动作中段，不能各用各的，见bvh_motion.load_reference）。
 
-其余 22 种动作母型 + 2个特殊通道：固定姿态占位，按 M/E/U/I 语义规则生成
+其余 19 种动作母型 + 2个特殊通道：固定姿态占位，按 M/E/U/I 语义规则生成
 （见 _generate_pose），POSE_OVERRIDES 可逐个精调。有新动画资产后往
 MOTION_GROUPS 或 SINGLE_MOTIONS 里加一个条目即可接入。
 
@@ -61,19 +63,27 @@ MOTION_GROUPS = {
                  "邦布M4-U0-I0-E1待机渐入状态0~5帧.bvh",
                  "邦布M4-U0-I0-E1待机循环状态5~117帧.bvh",
                  "邦布M4-U0-I0-E1待机渐出状态117~122帧.bvh"),
-    "M4U0I0E0": ("M4-U0-I0-E0犯困睡觉",
-                 "邦布M4-I0-U0-E0动画0~108帧.bvh",
-                 "邦布M4-I0-U0-E0动画108~296帧.bvh",
-                 "邦布M4-I0-U0-E0动画296~355帧.bvh"),
-    "M2U0I1E1": ("M2-U0-I1-E1开心撒娇、热烈欢迎",
+    "M4U0I0E0": ("M4-U0-I0-E0睡觉",
+                 "邦布M4-I0-U0-E0动画第0~22帧（改过）.bvh",
+                 "邦布M4-I0-U0-E0动画第22~208帧（改过）.bvh",
+                 "邦布M4-I0-U0-E0动画第208~240帧（改过）.bvh"),
+    "M4U0I1E0": ("M4-U0-I1-E0 半梦半醒",
+                 "邦布M4-U0-I1-E0动画0~110帧.bvh",
+                 "邦布M4-U0-I1-E0动画110~287帧.bvh",
+                 "邦布M4-U0-I1-E0动画287~354帧.bvh"),
+    "M4U0I1E1": ("M4-U0-I1-E1 小幅度待机循环",
+                 "邦布M4-U0-I1-E1动画0~10帧.bvh",
+                 "邦布M4-U0-I1-E1动画10~150帧.bvh",
+                 "邦布M4-U0-I1-E1动画150~160帧.bvh"),
+    "M2U0I1E1": ("M2-U0-I1-E1 开心撒娇、热烈欢迎",
                  "邦布M2-U0-I1-E1动画0~20帧.bvh",
                  "邦布M2-U0-I1-E1动画20~72帧.bvh",
                  "邦布M2-U0-I1-E1动画72~91帧.bvh"),
-    "M2U1I0E1": ("M2-U1-I0-E1受到惊吓、生气抗议",
+    "M2U1I0E1": ("M2-U1-I0-E1 受到惊吓、生气抗议",
                  "邦布M2-U1-I0-E1渐入动画0~50帧.bvh",
                  "邦布M2-U1-I0-E1循环动画50~86帧.bvh",
                  "邦布M2-U1-I0-E1渐出动画86~115帧.bvh"),
-    "M2U1I1E0": ("M2-U1-I1-E0戒备偷看",
+    "M2U1I1E0": ("M2-U1-I1-E0 戒备偷看",
                  "邦布M2-U1-I1-E0渐入动画0~113帧.bvh",
                  "邦布M2-U1-I1-E0循环动画113~173帧.bvh",
                  "邦布M2-U1-I1-E0渐出动画173~203帧.bvh"),
@@ -81,16 +91,16 @@ MOTION_GROUPS = {
 
 # 单段连贯动画：code -> (目录, 文件)。播放完整段后自动回到待机，不做loop回绕。
 SINGLE_MOTIONS = {
-    "M1U0I1E1": ("M1-U0-I1-E1主动邀请关注", "邦布M1-U0-I1-E1动画.bvh"),
-    "M2U0I0E0": ("M2-U0-I0-E0低强度接收", "邦布M2-U0-I0-E0动画.bvh"),
-    "M2U0I0E1": ("M2-U0-I0-E1短促确认", "邦布M2-U0-I0-E1动画.bvh"),
-    "M2U0I1E0": ("M2-U0-I1-E0温柔回应", "邦布M2-U0-I1-E0动画.bvh"),
+    "M1U0I1E1": ("M1-U0-I1-E1 主动邀请关注", "邦布M1-U0-I1-E1动画.bvh"),
+    "M2U0I0E0": ("M2-U0-I0-E0 低强度接收", "邦布M2-U0-I0-E0动画.bvh"),
+    "M2U0I0E1": ("M2-U0-I0-E1 短促确认", "邦布M2-U0-I0-E1动画.bvh"),
+    "M2U0I1E0": ("M2-U0-I1-E0 温柔回应", "邦布M2-U0-I1-E0动画.bvh"),
+    "M2U1I1E1": ("M2-U1-I1-E1 害羞慌张", "邦布M2-U1-I1-E1动画.bvh"),
+    "M4U1I1E0": ("M4-U1-I1-E0 装睡偷看", "邦布M4-U1-I1-E0动画.bvh"),
 }
 
 # 没有专属动画、复用其他组动画的动作码
-MOTION_ALIASES = {
-    "M4U0I1E1": "M4U0I0E1",  # 安静陪伴 -> 待机动画
-}
+MOTION_ALIASES = {}
 
 # 姿态用5个"语义角度"描述（度）：[头pitch, 头roll, 头yaw, 耳pitch, 耳roll]
 # 头部三项就是脖子关节角(中性位=0)；耳朵两项是基于URDF零位的左耳语义偏移，
@@ -285,15 +295,20 @@ class _Segment:
         if self.n <= 1:
             return self.frames[0]
 
-        pos = t * self.fps
-        if not loop:
-            return self._sample_pos(pos)
+        return self._sample_pos(self.frame_position(t, loop=loop))
 
+    def frame_position(self, t, loop=False):
+        """Return the local floating-point frame used by sample()."""
+        if self.n <= 1:
+            return 0.0
+
+        pos = max(float(t), 0.0) * self.fps
+        if not loop:
+            return min(pos, self.n - 1)
         period_frames = self.loop_crop_end - self.loop_crop_start
         if period_frames <= 0:
-            return self.frames[self.loop_crop_start]
-        pos = self.loop_crop_start + (pos % period_frames)
-        return self._sample_pos(pos)
+            return float(self.loop_crop_start)
+        return float(self.loop_crop_start + (pos % period_frames))
 
 
 class _AnimatedMotion:
@@ -415,6 +430,38 @@ class ActionMotionLibrary:
         if motion is None:
             return "固定姿态"
         return "连贯动画" if motion.is_single else "三段式动画"
+
+    def playback_context(self, t):
+        """Current action phase and local BVH frame for spatial overlays/HUD."""
+        context = {
+            "code": self._active_code,
+            "phase": self._phase,
+            "frame": None,
+            "frame_count": 0,
+            "fps": 0.0,
+        }
+        motion = self._motions.get(self._active_code)
+        if motion is None or self._phase == IDLE_TO_SLEEP_PHASE:
+            return context
+
+        elapsed = max(float(t) - self._phase_start, 0.0)
+        if self._phase in ("entry", "single"):
+            segment = motion.entry
+            loop = False
+        elif self._phase == "loop":
+            segment = motion.loop
+            loop = True
+        elif self._phase == "exit":
+            segment = motion.exit
+            loop = False
+        else:
+            return context
+        context.update({
+            "frame": segment.frame_position(elapsed, loop=loop),
+            "frame_count": segment.n,
+            "fps": segment.fps,
+        })
+        return context
 
     # ---------- 相位/切换控制 ----------
 
@@ -575,7 +622,7 @@ class ActionMotionLibrary:
         self._start_action(self._target_code, t)
         return self._phase_output(t)
 
-    def get_targets(self, code, t):
+    def get_targets(self, code, t, pose_modifier=None):
         if code != self._input_code:
             self._input_code = code
             if code != self._suppressed_single_code:
@@ -591,6 +638,8 @@ class ActionMotionLibrary:
                 self._on_new_target(t)
 
         raw = self._phase_output(t)
+        if pose_modifier is not None:
+            raw = pose_modifier(raw, self.playback_context(t), t)
 
         # 切换/接缝混合：三次贝塞尔缓动，一阶导数在两端为0，起停柔和
         bt = t - self._blend_start
@@ -735,6 +784,31 @@ if __name__ == "__main__":
     assert seen_sleep_transition, "待机->睡觉没有走入睡过渡"
     assert sleep_loop_at is not None and 8.95 <= sleep_loop_at <= 9.10, "入睡过渡时长不是约5s"
     assert max_sleep_transition_step <= anim_baseline + 1.0, "入睡过渡存在目标跳变"
+
+    # 睡觉保持：持续输入睡觉动作码时，只允许一次入睡过渡，然后长期停在睡觉loop。
+    # 不能自动回到entry或exit；exit只能由外部目标动作变化触发。
+    lib_sleep_hold = ActionMotionLibrary()
+    t = 0.0
+    sleep_loop_seen = False
+    entry_after_sleep_loop = False
+    exit_without_interrupt = False
+    while t < 80.0:
+        code = "M4U0I0E1" if t < 4.0 else SLEEP_CODE
+        lib_sleep_hold.get_targets(code, t)
+        if lib_sleep_hold.active_code == SLEEP_CODE and lib_sleep_hold.phase == "loop":
+            sleep_loop_seen = True
+        elif sleep_loop_seen and lib_sleep_hold.active_code == SLEEP_CODE and lib_sleep_hold.phase == "entry":
+            entry_after_sleep_loop = True
+        elif sleep_loop_seen and lib_sleep_hold.active_code == SLEEP_CODE and lib_sleep_hold.phase == "exit":
+            exit_without_interrupt = True
+        t += dt
+    assert sleep_loop_seen, "睡觉没有进入loop保持态"
+    assert not entry_after_sleep_loop, "睡觉保持期间重新播放了渐入"
+    assert not exit_without_interrupt, "睡觉保持期间未被打断却播放了渐出"
+
+    lib_sleep_hold.get_targets("M2U0I1E1", t)
+    print(f"睡觉保持80s后打断: phase={lib_sleep_hold.phase}")
+    assert lib_sleep_hold.phase == "exit", "睡觉被新动作打断时没有先播放渐出"
 
     # 紧急打断时效检查：切SAFETY_OVERRIDE后0.5s内必须到位(不允许被渐出拖延)
     lib2 = ActionMotionLibrary()

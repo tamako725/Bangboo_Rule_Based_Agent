@@ -54,12 +54,12 @@ write_decision({
     "U_bit": 0,
     "I_bit": 0,
     "debug": {
-        "source": "launcher",
-        "vision": "waiting for live camera",
-        "audio": "waiting for live audio",
+        "source": "启动器 launcher startup",
+        "vision": "等待实时摄像头 | waiting for live camera",
+        "audio": "等待实时音频 | waiting for live audio",
         "asr": {"text_len": 0, "text": ""},
-        "touch": "touch=0 none(unknown) phys=idle",
-        "events": "[]",
+        "touch": "触摸=0 none(unknown) 姿态=idle | touch=0 none(unknown) phys=idle",
+        "events": "无/none",
     },
 })
 PY
@@ -73,6 +73,7 @@ echo "[launcher] live log: $LIVE_LOG"
 echo "[launcher] Isaac window touch keys: 1/2/3 tap, 4/5/6 pat, 7/8/9 hold"
 echo "[launcher] ASR enabled; semantic intent defaults to disabled via BOMBU_DISABLE_INTENT=1"
 echo "[launcher] startup idle hold: ${BOMBU_STARTUP_IDLE_SECONDS:-60}s when there is no live input"
+echo "[launcher] HUD mode: ${BOMBU_HUD_CHINESE:-0} (0=stable ASCII, 1=Chinese text; CJK font opt-in via BOMBU_HUD_CJK_FONT=1)"
 
 setsid env \
     PYTHONPATH="$TRITON_SHIM_DIR${PYTHONPATH:+:$PYTHONPATH}" \

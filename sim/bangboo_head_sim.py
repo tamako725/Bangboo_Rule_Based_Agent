@@ -42,6 +42,10 @@ parser.add_argument("--max_steps", type=int, default=0, help=">0时跑固定步�
 parser.add_argument("--fixed_code", type=str, default=None,
                     help="固定播放的动作码(不读命令文件)，如 M2U1I1E1 / SAFETY_OVERRIDE")
 parser.add_argument("--usd", type=str, default=None, help="USD文件路径(默认用sim/assets下转换产物)")
+parser.add_argument("--face_target", type=float, nargs=3, metavar=("X", "Y", "Z"),
+                    default=(0.65, 0.0, 0.48), help="仿真人脸Marker世界坐标，单位米")
+parser.add_argument("--disable_face_target", action="store_true",
+                    help="关闭人脸Marker和动作空间朝向叠加")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 if not args_cli.headless and not args_cli.experience:
@@ -59,16 +63,39 @@ import torch  # noqa: E402
 import isaaclab.sim as sim_utils  # noqa: E402
 from isaaclab.assets import Articulation, ArticulationCfg  # noqa: E402
 from isaaclab.actuators import ImplicitActuatorCfg  # noqa: E402
+from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg  # noqa: E402
+from isaaclab.utils import math as math_utils  # noqa: E402
 
 from decision_engine import ACTION_NAMES  # noqa: E402
 from sim.bvh_motion import JOINT_NAMES, JOINT_NEUTRAL  # noqa: E402
 from sim.action_motion_library import ActionMotionLibrary  # noqa: E402
 from sim.decision_command_io import DecisionReader, DECISION_STATE_PATH  # noqa: E402
+from sim.spatial_attention import SpatialAttentionController  # noqa: E402
 
 DEFAULT_USD = os.path.join(REPO_ROOT, "sim", "assets", "small_head_ear", "usd", "small_head_ear.usd")
 DLINE_STATE_PATH = os.environ.get("BOMBU_DLINE_STATE_PATH", "bombu_dline_state.json")
 SIM_KEYBOARD_TOUCH_ENABLED = os.environ.get("BOMBU_SIM_KEYBOARD_TOUCH", "0") == "1"
 KEYBOARD_TOUCH_HOLD_SECONDS = float(os.environ.get("BOMBU_KEYBOARD_TOUCH_HOLD_SECONDS", "1.0"))
+CJK_FONT_CANDIDATES = (
+    os.environ.get("BOMBU_HUD_FONT", ""),
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+)
+CJK_FONT_PATH = next((path for path in CJK_FONT_CANDIDATES if path and os.path.exists(path)), "")
+HUD_ENABLED = os.environ.get("BOMBU_DISABLE_HUD", "0") != "1"
+HUD_CHINESE_ENABLED = os.environ.get("BOMBU_HUD_CHINESE", "0") == "1"
+HUD_CJK_FONT_ENABLED = os.environ.get("BOMBU_HUD_CJK_FONT", "0") == "1"
+
+# Face center in the neutral robot-base frame. It is derived from the URDF
+# kinematic chain plus the front center of yaw_link.STL; robot forward is +X.
+FACE_CENTER_LOCAL = (0.095, -0.015, 0.161)
+FACE_TARGET_STEP = 0.05
+FACE_TARGET_BOUNDS = (
+    (0.25, 1.50),
+    (-0.80, 0.80),
+    (0.15, 1.20),
+)
 
 NO_TOUCH_STATE = {
     "touch_detected": False,
@@ -106,16 +133,38 @@ SPECIAL_ACTION_NAMES = {
 }
 
 ACTION_NAME_ASCII = {
-    "M4U0I0E1": "idle",
-    "M4U0I1E1": "quiet companion",
-    "M4U0I0E0": "sleepy",
-    "M2U0I1E1": "happy welcome",
-    "M2U1I0E1": "startled protest",
-    "M2U1I1E0": "guarded peek",
+    "M1U0I0E0": "low-energy environment check",
+    "M1U0I0E1": "active discovery",
+    "M1U0I1E0": "gentle search",
     "M1U0I1E1": "invite attention",
+    "M1U1I0E0": "cautious environment check",
+    "M1U1I0E1": "tense source check",
+    "M1U1I1E0": "shy peek",
+    "M1U1I1E1": "shy approach",
     "M2U0I0E0": "low receive",
     "M2U0I0E1": "brief confirm",
     "M2U0I1E0": "gentle response",
+    "M2U0I1E1": "positive response",
+    "M2U1I0E0": "cautious environment check",
+    "M2U1I0E1": "tense source check",
+    "M2U1I1E0": "cautious response",
+    "M2U1I1E1": "flustered shy cue",
+    "M3U0I0E0": "accept touch",
+    "M3U0I0E1": "touch confirm",
+    "M3U0I1E0": "petting melt",
+    "M3U0I1E1": "enjoy interaction",
+    "M3U1I0E0": "uncomfortable shrink",
+    "M3U1I0E1": "brief avoid",
+    "M3U1I1E0": "shy accept",
+    "M3U1I1E1": "flustered touch",
+    "M4U0I0E0": "sleep",
+    "M4U0I0E1": "idle",
+    "M4U0I1E0": "half awake",
+    "M4U0I1E1": "quiet companion",
+    "M4U1I0E0": "bored rest",
+    "M4U1I0E1": "uneasy idle",
+    "M4U1I1E0": "fake sleep peek",
+    "M4U1I1E1": "hesitant companion",
     "SAFETY_OVERRIDE": "safety override",
     "COMMAND_STOP": "command stop",
 }
@@ -149,19 +198,30 @@ def _ascii_fallback(value, default=""):
     return ascii_text or default
 
 
-def action_label_ascii(code):
-    name = ACTION_NAME_ASCII.get(code)
-    if name is None:
-        name = _ascii_fallback(action_name_of(code), code)
-    return f"{code} {name}"
+def action_label(code):
+    name_cn = action_name_of(code)
+    name_ascii = ACTION_NAME_ASCII.get(code, _ascii_fallback(name_cn, code))
+    if not HUD_CHINESE_ENABLED:
+        return f"{code} {name_ascii}"
+    if name_cn and name_cn != code:
+        return f"{code} {name_cn} / {name_ascii}"
+    return f"{code} {name_ascii}"
 
 
-def kind_ascii(kind_cn):
-    return KIND_ASCII.get(kind_cn, _ascii_fallback(kind_cn, "unknown"))
+def kind_label(kind_cn):
+    label_cn = str(kind_cn or "")
+    label_ascii = KIND_ASCII.get(kind_cn, _ascii_fallback(kind_cn, "unknown"))
+    if not HUD_CHINESE_ENABLED:
+        return label_ascii
+    return f"{label_cn} / {label_ascii}" if label_cn else label_ascii
 
 
-def phase_ascii(phase_cn):
-    return PHASE_ASCII.get(phase_cn, _ascii_fallback(phase_cn, "unknown"))
+def phase_label(phase_cn):
+    label_cn = str(phase_cn or "")
+    label_ascii = PHASE_ASCII.get(phase_cn, _ascii_fallback(phase_cn, "unknown"))
+    if not HUD_CHINESE_ENABLED:
+        return label_ascii
+    return f"{label_cn} / {label_ascii}" if label_cn else label_ascii
 
 
 def _atomic_write_json(path, data):
@@ -177,12 +237,33 @@ def _atomic_write_json(path, data):
         raise
 
 
-def _short_ascii(value, limit=76):
-    text = str(value or "")
-    text = text.encode("ascii", "ignore").decode("ascii").strip()
+def _short_text(value, limit=76):
+    text = str(value or "").replace("\n", " ").strip()
     if len(text) > limit:
         return text[:limit - 3] + "..."
     return text
+
+
+def _short_ascii(value, limit=76, default=""):
+    text = str(value or "").replace("\n", " ").strip()
+    text = text.encode("ascii", "ignore").decode("ascii")
+    text = " ".join(text.split())
+    if len(text) > limit:
+        return text[:limit - 3] + "..."
+    return text or default
+
+
+def _hud_text(value, limit=76, default=""):
+    if HUD_CHINESE_ENABLED:
+        return _short_text(value, limit) or default
+    return _short_ascii(value, limit, default)
+
+
+def _font_style(font_size):
+    style = {"font_size": font_size}
+    if HUD_CHINESE_ENABLED and HUD_CJK_FONT_ENABLED and CJK_FONT_PATH:
+        style["font"] = CJK_FONT_PATH
+    return style
 
 
 class SimTouchStateWriter:
@@ -278,6 +359,138 @@ class IsaacKeyboardTouchBridge:
                     return key
         return None
 
+
+class FaceTargetMarker:
+    """Visible, keyboard-movable 3D point representing the user's face center."""
+
+    def __init__(self, position, device, visible=True):
+        self._initial_position = tuple(float(value) for value in position)
+        self._position = torch.tensor(
+            [self._initial_position], dtype=torch.float32, device=device
+        )
+        self._visualizer = None
+        if visible:
+            marker_cfg = VisualizationMarkersCfg(
+                prim_path="/World/Visuals/FaceTarget",
+                markers={
+                    "face": sim_utils.SphereCfg(
+                        radius=0.05,
+                        visual_material=sim_utils.PreviewSurfaceCfg(
+                            diffuse_color=(1.0, 0.28, 0.12)
+                        ),
+                    ),
+                },
+            )
+            self._visualizer = VisualizationMarkers(marker_cfg)
+
+    @property
+    def position(self):
+        return self._position
+
+    def position_tuple(self):
+        return tuple(float(value) for value in self._position[0].tolist())
+
+    def visualize(self):
+        if self._visualizer is not None:
+            self._visualizer.visualize(self._position)
+
+    def move(self, delta):
+        values = list(self.position_tuple())
+        for axis, amount in enumerate(delta):
+            lo, hi = FACE_TARGET_BOUNDS[axis]
+            values[axis] = min(max(values[axis] + float(amount), lo), hi)
+        self._position[0] = torch.tensor(
+            values, dtype=self._position.dtype, device=self._position.device
+        )
+        self.visualize()
+        print(
+            "[face-target] position=(%.2f, %.2f, %.2f)m" % tuple(values),
+            flush=True,
+        )
+
+    def reset(self):
+        current = self.position_tuple()
+        delta = tuple(target - value for target, value in zip(self._initial_position, current))
+        self.move(delta)
+
+
+FACE_TARGET_KEY_DELTAS = {
+    # Robot base axes: +X forward, +Y left, +Z up.
+    "W": (-FACE_TARGET_STEP, 0.0, 0.0),
+    "S": (FACE_TARGET_STEP, 0.0, 0.0),
+    "A": (0.0, FACE_TARGET_STEP, 0.0),
+    "D": (0.0, -FACE_TARGET_STEP, 0.0),
+    "Q": (0.0, 0.0, FACE_TARGET_STEP),
+    "E": (0.0, 0.0, -FACE_TARGET_STEP),
+}
+
+
+class IsaacKeyboardFaceTargetBridge:
+    """Moves the face target while the Isaac viewer has keyboard focus."""
+
+    def __init__(self, marker):
+        self._marker = marker
+        self._subscription = None
+        self._input = None
+        try:
+            import carb.input
+            import omni.appwindow
+
+            app_window = omni.appwindow.get_default_app_window()
+            keyboard = app_window.get_keyboard() if app_window is not None else None
+            if keyboard is None:
+                print("[face-target] Isaac keyboard unavailable", flush=True)
+                return
+            self._input = carb.input.acquire_input_interface()
+            self._subscription = self._input.subscribe_to_keyboard_events(
+                keyboard, self._on_keyboard_event
+            )
+            print(
+                "[face-target] keys: W/S forward/back, A/D left/right, "
+                "Q/E up/down, C reset",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[face-target] failed to enable keyboard: {exc}", flush=True)
+
+    def _on_keyboard_event(self, event):
+        if not self._is_press_event(event):
+            return True
+        key = self._event_key(event)
+        if key in FACE_TARGET_KEY_DELTAS:
+            self._marker.move(FACE_TARGET_KEY_DELTAS[key])
+        elif key == "C":
+            self._marker.reset()
+        return True
+
+    @staticmethod
+    def _is_press_event(event):
+        event_type = getattr(event, "type", None)
+        type_name = str(event_type)
+        enum_name = getattr(event_type, "name", "")
+        return "KEY_PRESS" in type_name or enum_name == "KEY_PRESS"
+
+    @staticmethod
+    def _event_key(event):
+        input_value = getattr(event, "input", "")
+        candidates = (
+            str(input_value),
+            str(getattr(input_value, "name", "")),
+            str(getattr(input_value, "value", "")),
+        )
+        valid_keys = set(FACE_TARGET_KEY_DELTAS) | {"C"}
+        for raw in candidates:
+            text = raw.upper()
+            for key in valid_keys:
+                if (
+                    text == key
+                    or text.endswith(f"KEY_{key}")
+                    or text.endswith(f".{key}")
+                ):
+                    return key
+        return None
+
+
 # ---------- 执行器配置（跟踪偏软/偏硬改这里） ----------
 # 注意阻尼不能给大：受惊抗议等快动作峰值角速度~11rad/s，阻尼产生的反向力矩
 # 会吃掉effort上限(实测阻尼2.0时跟踪误差18度)，高速动画需要低阻尼+较高刚度
@@ -299,72 +512,151 @@ class ActionInfoPanel:
     GUI模式下的动作信息浮窗（headless时不创建）：
     实时显示 正在播放的动作码、动作类型、播放阶段、
     决策目标(过渡期间和正在播放的动作可能不同)、E/U/I数值。
-    面板文本使用ASCII，避免不同Isaac Kit环境里CJK标题/Label渲染成问号或空白。
+    默认使用ASCII文本，避免Kit缺少CJK字体时标题乱码或内容空白；
+    需要中文HUD时设置 BOMBU_HUD_CHINESE=1，可再用 BOMBU_HUD_CJK_FONT=1 试外部字体。
     """
 
     def __init__(self):
         import omni.ui as ui
-        title_style = {"font_size": 24}
-        label_style = {"font_size": 18}
-        dim_style = {"font_size": 16}
+        title_style = _font_style(18)
+        label_style = _font_style(14)
+        dim_style = _font_style(12)
+        if HUD_CHINESE_ENABLED:
+            self._labels = {
+                "action": "当前动作",
+                "kind": "动作类型",
+                "phase": "播放阶段",
+                "target": "目标动作",
+                "target_kind": "目标类型",
+                "attention": "空间注视",
+                "face_target": "人脸目标",
+                "source": "数据源",
+                "vision": "视觉",
+                "audio": "音频",
+                "asr": "语音识别",
+                "touch": "触摸/姿态",
+                "events": "事件",
+                "same": "与当前动作一致",
+                "fixed": "模式: 固定动作码 fixed_code",
+                "played": "已播放",
+                "none": "无",
+            }
+        else:
+            self._labels = {
+                "action": "Action",
+                "kind": "Kind",
+                "phase": "Phase",
+                "target": "Target",
+                "target_kind": "Target kind",
+                "attention": "Attention",
+                "face_target": "Face target",
+                "source": "Source",
+                "vision": "Vision",
+                "audio": "Audio",
+                "asr": "ASR",
+                "touch": "Touch",
+                "events": "Events",
+                "same": "same as current",
+                "fixed": "Mode: fixed_code",
+                "played": "phase_time",
+                "none": "none",
+            }
 
         self._window = ui.Window(
             "Action State",
-            width=620,
-            height=455,
-            position_x=16,
-            position_y=64,
+            width=440 if HUD_CHINESE_ENABLED else 390,
+            height=330,
+            position_x=int(os.environ.get("BOMBU_HUD_X", "650")),
+            position_y=int(os.environ.get("BOMBU_HUD_Y", "60")),
             dockPreference=ui.DockPreference.DISABLED,
             flags=ui.WINDOW_FLAGS_NO_SCROLLBAR | ui.WINDOW_FLAGS_NO_RESIZE,
         )
         self._window.visible = True
         self._window.undock()
         with self._window.frame:
-            with ui.VStack(spacing=7):
-                self._title = ui.Label("Action: ...", height=30, style=title_style)
-                self._kind = ui.Label("Kind: ...", height=25, style=label_style)
-                self._phase = ui.Label("Phase: ...", height=25, style=label_style)
-                self._target_code = ui.Label("Target: ...", height=25, style=label_style)
-                self._target_kind = ui.Label("Target kind: ...", height=25, style=label_style)
-                self._eui = ui.Label("EUI: ...", height=23, style=dim_style)
-                self._source = ui.Label("Source: ...", height=22, style=dim_style)
-                self._vision = ui.Label("Vision: ...", height=22, style=dim_style)
-                self._audio = ui.Label("Audio: ...", height=22, style=dim_style)
-                self._asr = ui.Label("ASR: ...", height=22, style=dim_style)
-                self._touch = ui.Label("Touch: ...", height=22, style=dim_style)
-                self._events = ui.Label("Events: ...", height=22, style=dim_style)
-        print("[sim] Action State panel created (ASCII HUD)")
+            with ui.VStack(spacing=3):
+                self._title = ui.Label(f"{self._labels['action']}: ...", height=24, style=title_style)
+                self._kind = ui.Label(f"{self._labels['kind']}: ...", height=20, style=label_style)
+                self._phase = ui.Label(f"{self._labels['phase']}: ...", height=20, style=label_style)
+                self._target_code = ui.Label(f"{self._labels['target']}: ...", height=20, style=label_style)
+                self._target_kind = ui.Label(f"{self._labels['target_kind']}: ...", height=20, style=label_style)
+                self._attention = ui.Label(f"{self._labels['attention']}: ...", height=18, style=dim_style)
+                self._face_target = ui.Label(f"{self._labels['face_target']}: ...", height=18, style=dim_style)
+                self._eui = ui.Label("EUI: ...", height=18, style=dim_style)
+                self._source = ui.Label(f"{self._labels['source']}: ...", height=18, style=dim_style)
+                self._vision = ui.Label(f"{self._labels['vision']}: ...", height=18, style=dim_style)
+                self._audio = ui.Label(f"{self._labels['audio']}: ...", height=18, style=dim_style)
+                self._asr = ui.Label(f"{self._labels['asr']}: ...", height=18, style=dim_style)
+                self._touch = ui.Label(f"{self._labels['touch']}: ...", height=18, style=dim_style)
+                self._events = ui.Label(f"{self._labels['events']}: ...", height=18, style=dim_style)
+        font_state = (
+            CJK_FONT_PATH
+            if HUD_CHINESE_ENABLED and HUD_CJK_FONT_ENABLED and CJK_FONT_PATH
+            else "disabled"
+        )
+        hud_mode = "chinese" if HUD_CHINESE_ENABLED else "ascii"
+        print(f"[sim] Action State panel created (HUD mode={hud_mode}, CJK font={font_state})")
 
     def update(self, playing_code, kind_cn, phase_cn, played_seconds,
-               target_code, target_kind_cn, decision):
-        self._title.text = f"Action: {action_label_ascii(playing_code)}"
-        self._kind.text = f"Kind: {kind_ascii(kind_cn)}"
-        self._phase.text = f"Phase: {phase_ascii(phase_cn)}    phase_time: {played_seconds:.1f}s"
+               target_code, target_kind_cn, decision, attention_debug=None,
+               face_target_position=None):
+        self._title.text = f"{self._labels['action']}: {action_label(playing_code)}"
+        self._kind.text = f"{self._labels['kind']}: {kind_label(kind_cn)}"
+        self._phase.text = (
+            f"{self._labels['phase']}: {phase_label(phase_cn)}    "
+            f"{self._labels['played']}: {played_seconds:.1f}s"
+        )
         if target_code != playing_code:
-            self._target_code.text = f"Target: {action_label_ascii(target_code)}"
-            self._target_kind.text = f"Target kind: {kind_ascii(target_kind_cn)}"
+            self._target_code.text = f"{self._labels['target']}: {action_label(target_code)}"
+            self._target_kind.text = f"{self._labels['target_kind']}: {kind_label(target_kind_cn)}"
         else:
-            self._target_code.text = "Target: same as current"
-            self._target_kind.text = f"Target kind: {kind_ascii(target_kind_cn)}"
+            self._target_code.text = f"{self._labels['target']}: {self._labels['same']}"
+            self._target_kind.text = f"{self._labels['target_kind']}: {kind_label(target_kind_cn)}"
+        attention_debug = attention_debug or {}
+        frame = attention_debug.get("frame")
+        frame_text = "-" if frame is None else f"{float(frame):.1f}"
+        self._attention.text = (
+            f"{self._labels['attention']}: mode={attention_debug.get('mode', 'off')}  "
+            f"weight={attention_debug.get('weight', 0.0):.2f}  frame={frame_text}  "
+            f"look=({attention_debug.get('pitch_deg', 0.0):.1f},"
+            f"{attention_debug.get('yaw_deg', 0.0):.1f})deg"
+        )
+        if face_target_position is None:
+            self._face_target.text = f"{self._labels['face_target']}: disabled"
+        else:
+            x, y, z = face_target_position
+            self._face_target.text = (
+                f"{self._labels['face_target']}: x={x:.2f} y={y:.2f} z={z:.2f}m"
+            )
         if decision is not None:
             self._eui.text = (f"EUI: M={decision.get('M', '?')}   "
                               f"E={decision.get('E', 0):.1f}({decision.get('E_bit', 0)})   "
                               f"U={decision.get('U', 0):.1f}({decision.get('U_bit', 0)})   "
                               f"I={decision.get('I', 0):.1f}({decision.get('I_bit', 0)})")
         else:
-            self._eui.text = "Mode: fixed_code"
+            self._eui.text = self._labels["fixed"]
         debug = decision.get("debug", {}) if decision is not None else {}
         if not isinstance(debug, dict):
             debug = {}
-        self._source.text = f"Source: {_short_ascii(debug.get('source'), 48)}"
-        self._vision.text = f"Vision: {_short_ascii(debug.get('vision'), 86)}"
-        self._audio.text = f"Audio: {_short_ascii(debug.get('audio'), 86)}"
-        asr = debug.get("asr") if isinstance(debug.get("asr"), dict) else {}
-        asr_text_len = asr.get("text_len", 0) if asr else 0
-        asr_text = _short_ascii(asr.get("text", ""), 54) if asr else ""
-        self._asr.text = f"ASR: len={asr_text_len} text={asr_text}"
-        self._touch.text = f"Touch: {_short_ascii(debug.get('touch'), 86)}"
-        self._events.text = f"Events: {_short_ascii(debug.get('events'), 86)}"
+        self._source.text = f"{self._labels['source']}: {_hud_text(debug.get('source'), 48)}"
+        self._vision.text = f"{self._labels['vision']}: {_hud_text(debug.get('vision'), 100)}"
+        self._audio.text = f"{self._labels['audio']}: {_hud_text(debug.get('audio'), 100)}"
+        asr = debug.get("asr")
+        if isinstance(asr, dict):
+            asr_text_len = asr.get("text_len", 0)
+            asr_raw = asr.get("text", "")
+        else:
+            asr_raw = asr
+            asr_text_len = len(str(asr or ""))
+        asr_text = _hud_text(asr_raw, 72)
+        if not asr_text and asr_text_len:
+            asr_text = "[non-ascii text in live log]"
+        if HUD_CHINESE_ENABLED:
+            self._asr.text = f"{self._labels['asr']}: {asr_text or self._labels['none']}  字数={asr_text_len}"
+        else:
+            self._asr.text = f"{self._labels['asr']}: len={asr_text_len} text={asr_text or self._labels['none']}"
+        self._touch.text = f"{self._labels['touch']}: {_hud_text(debug.get('touch'), 100)}"
+        self._events.text = f"{self._labels['events']}: {_hud_text(debug.get('events'), 100, self._labels['none'])}"
 
 
 def build_scene(usd_path):
@@ -402,6 +694,30 @@ def build_scene(usd_path):
     return Articulation(robot_cfg)
 
 
+def face_target_vector_in_base(robot, face_target_position):
+    """Vector from the neutral face center to the Marker, in robot-base axes."""
+    root_pos = robot.data.root_pos_w[0:1]
+    root_quat = robot.data.root_quat_w[0:1]
+    face_center_local = torch.tensor(
+        [FACE_CENTER_LOCAL], dtype=root_pos.dtype, device=root_pos.device
+    )
+    face_center_w = root_pos + math_utils.quat_apply(root_quat, face_center_local)
+    target_vector_w = face_target_position - face_center_w
+    return math_utils.quat_apply_inverse(root_quat, target_vector_w)
+
+
+def hide_simulation_settings_window():
+    """Keep Isaac's automatic physics status popup out of the animation viewport."""
+    try:
+        import omni.ui as ui
+
+        window = ui.Workspace.get_window("Simulation Settings")
+        if window is not None:
+            window.visible = False
+    except Exception as exc:
+        print(f"[sim] failed to hide Simulation Settings panel: {exc}", flush=True)
+
+
 def main():
     usd_path = args_cli.usd or DEFAULT_USD
     if not os.path.exists(usd_path):
@@ -410,10 +726,19 @@ def main():
 
     sim_cfg = sim_utils.SimulationCfg(dt=PHYSICS_DT, device=args_cli.device)
     sim = sim_utils.SimulationContext(sim_cfg)
-    sim.set_camera_view(eye=(0.7, 0.7, 0.45), target=(0.0, 0.0, 0.2))
+    # Frame both the robot at the origin and the default face target in front of it.
+    sim.set_camera_view(eye=(1.30, 1.35, 0.72), target=(0.30, 0.0, 0.34))
 
     robot = build_scene(usd_path)
+    face_target_enabled = not args_cli.disable_face_target
+    face_target = FaceTargetMarker(
+        args_cli.face_target,
+        sim.device,
+        visible=face_target_enabled and not args_cli.headless,
+    )
     sim.reset()
+    if not args_cli.headless:
+        hide_simulation_settings_window()
 
     # 关节顺序映射：Isaac内部顺序 -> 我们的JOINT_NAMES顺序
     isaac_joint_names = robot.joint_names
@@ -421,18 +746,38 @@ def main():
     index_map = [isaac_joint_names.index(name) for name in JOINT_NAMES]
 
     motion_lib = ActionMotionLibrary()
+    attention_controller = SpatialAttentionController(enabled=face_target_enabled)
     reader = DecisionReader()
     if args_cli.fixed_code:
         print(f"[sim] 固定动作码模式: {args_cli.fixed_code}")
     else:
         print(f"[sim] 监听命令文件: {os.path.abspath(DECISION_STATE_PATH)}")
 
-    info_panel = None if args_cli.headless else ActionInfoPanel()
+    info_panel = None
+    if not args_cli.headless and HUD_ENABLED:
+        try:
+            info_panel = ActionInfoPanel()
+        except Exception as exc:
+            print(f"[sim] Action State panel failed, continuing without HUD: {exc}", flush=True)
+    elif not args_cli.headless:
+        print("[sim] Action State panel disabled by BOMBU_DISABLE_HUD=1", flush=True)
     keyboard_touch_bridge = None
     if not args_cli.headless and SIM_KEYBOARD_TOUCH_ENABLED:
         touch_writer = SimTouchStateWriter(DLINE_STATE_PATH, KEYBOARD_TOUCH_HOLD_SECONDS)
         keyboard_touch_bridge = IsaacKeyboardTouchBridge(touch_writer)
         print(f"[sim-touch] writing touch state to: {os.path.abspath(DLINE_STATE_PATH)}", flush=True)
+    face_target_keyboard = None
+    if face_target_enabled:
+        face_target.visualize()
+        print(
+            "[face-target] enabled at (%.2f, %.2f, %.2f)m"
+            % face_target.position_tuple(),
+            flush=True,
+        )
+        if not args_cli.headless:
+            face_target_keyboard = IsaacKeyboardFaceTargetBridge(face_target)
+    else:
+        print("[face-target] disabled", flush=True)
 
     joint_targets_isaac = torch.zeros((1, len(isaac_joint_names)), device=sim.device)
 
@@ -461,7 +806,17 @@ def main():
                 print(f"[sim] t={sim_time:7.2f}s  动作切换 -> {code} {action_name_of(code)}")
                 last_code = code
 
-            targets = motion_lib.get_targets(code, sim_time)  # (7,) JOINT_NAMES顺序
+            pose_modifier = None
+            if face_target_enabled:
+                face_target.visualize()
+                target_vector_b = face_target_vector_in_base(robot, face_target.position)
+                attention_controller.update_target_vector(
+                    target_vector_b[0].detach().cpu().tolist(), sim_time
+                )
+                pose_modifier = attention_controller.modify_pose
+            targets = motion_lib.get_targets(
+                code, sim_time, pose_modifier=pose_modifier
+            )  # (7,) JOINT_NAMES顺序
             for our_idx, isaac_idx in enumerate(index_map):
                 joint_targets_isaac[0, isaac_idx] = float(targets[our_idx])
 
@@ -480,6 +835,8 @@ def main():
                     target_code,
                     motion_lib.motion_kind_cn(target_code),
                     decision,
+                    attention_controller.debug_state(),
+                    face_target.position_tuple() if face_target_enabled else None,
                 )
 
         robot.set_joint_position_target(joint_targets_isaac)
@@ -497,7 +854,16 @@ def main():
             last_report_time = sim_time
             pos = robot.data.joint_pos[0]
             err = (joint_targets_isaac[0] - pos).abs().max().item()
-            print(f"[sim] t={sim_time:7.2f}s  当前动作={last_code}  最大跟踪误差={np.rad2deg(err):.2f}度")
+            attention_debug = attention_controller.debug_state()
+            print(
+                f"[sim] t={sim_time:7.2f}s  当前动作={last_code}  "
+                f"注视={attention_debug.get('mode', 'off')} "
+                f"w={attention_debug.get('weight', 0.0):.2f} "
+                f"frame={attention_debug.get('frame')} "
+                f"look=({attention_debug.get('pitch_deg', 0.0):.1f},"
+                f"{attention_debug.get('yaw_deg', 0.0):.1f})deg  "
+                f"最大跟踪误差={np.rad2deg(err):.2f}度"
+            )
 
         if args_cli.max_steps > 0 and step_count >= args_cli.max_steps:
             pos = robot.data.joint_pos[0]

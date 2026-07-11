@@ -2,7 +2,7 @@
 回放驱动：不需要摄像头/麦克风/硬件，用预设的感知状态序列实时喂 decision_engine，
 把决策结果写进 bombu_decision_state.json，驱动Isaac仿真里的机器人。
 
-两种模式：
+四种模式：
     1. 剧本模式(默认)：按SCENARIO里的时间轴播放一段"用户来访"完整剧情，
        覆盖 M4->M1->M2->M3->SAFETY_OVERRIDE->COMMAND_STOP->M4 的主要切换路径，
        决策引擎真实参与(EUI平滑/迟滞/切换确认延迟都是真的)，所以看到的切换
@@ -15,21 +15,106 @@
        用于定点检查任意两个动作之间的切换表现。
         python sim/replay_decision_driver.py --codes M4U0I0E1,M2U1I1E1,M3U0I1E1 --hold 4
 
+    3. 命名互动剧本：按设计好的阶段、时长和调试说明回放，用于仿真验收。
+        python sim/replay_decision_driver.py --story wake-peaceful
+
+    4. 交互式剧本：用单键启动、切换或停止七条唤醒剧本，不需要按回车。
+        python sim/replay_decision_driver.py --interactive
+
 配合仿真端使用（另开一个终端）：
     python sim/bangboo_head_sim.py
 """
 
 import argparse
 import os
+import select
 import sys
+import termios
 import time
+import tty
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from decision_engine import RuleBasedDecisionEngine  # noqa: E402
-from sim.decision_command_io import write_decision, DECISION_STATE_PATH  # noqa: E402
+from decision_engine import ACTION_NAMES, RuleBasedDecisionEngine  # noqa: E402
+from sim.decision_command_io import DecisionReader, write_decision, DECISION_STATE_PATH  # noqa: E402
 
 TICK_SECONDS = 0.1  # 决策引擎更新周期，和实机~30Hz量级一致即可
+INTER_STORY_IDLE_SECONDS = 5.0
+
+
+STORIES = {
+    "wake-natural": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("M4U0I1E0", 8.0, "half awake", "半梦半醒"),
+        ("M4U0I0E1", 8.0, "idle", "待机"),
+    ],
+    "wake-peaceful": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("M4U0I1E0", 8.0, "half awake", "半梦半醒"),
+        ("M1U0I1E0", 4.0, "gentle search", "温和找人"),
+        ("M1U0I1E1", 10.4, "invite attention", "主动邀请关注"),
+        ("M2U0I1E0", 10.4, "gentle response", "温柔回应"),
+        ("M2U0I1E1", 8.0, "positive response", "积极回应"),
+    ],
+    "wake-touch": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("M3U0I0E0", 4.0, "accept touch", "接受触碰"),
+        ("M3U0I0E1", 4.0, "touch confirmation", "被碰确认"),
+        ("M3U0I1E0", 4.0, "petting melt", "抚摸融化"),
+        ("M3U0I1E1", 8.0, "enjoy interaction", "享受互动"),
+    ],
+    "wake-startle-noise": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("M1U1I0E0", 4.0, "cautious environment check", "谨慎环境确认"),
+        ("M1U1I0E1", 4.0, "tense source check", "紧张确认来源"),
+        ("M4U1I0E1", 4.0, "uneasy idle", "不安待机"),
+        ("M4U0I0E1", 8.0, "idle", "待机"),
+    ],
+    "wake-startle-approach": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("M1U1I0E0", 4.0, "cautious environment check", "谨慎环境确认"),
+        ("M1U1I1E0", 4.0, "shy peek", "害羞偷看"),
+        ("M2U1I1E0", 8.0, "cautious response", "谨慎但想回应"),
+    ],
+    "wake-physical": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("M3U0I0E0", 4.0, "accept body interaction", "接受身体互动"),
+        ("M3U1I1E0", 4.0, "shy acceptance", "害羞接受"),
+        ("M3U1I0E0", 4.0, "uncomfortable shrink", "不舒服收缩"),
+        ("M3U1I0E1", 6.0, "brief avoidance", "短促回避"),
+    ],
+    "wake-safety": [
+        ("M4U0I0E0", 10.0, "sleep", "睡觉"),
+        ("SAFETY_OVERRIDE", 1.5, "safety override", "安全保护"),
+        ("M1U1I0E0", 4.0, "cautious environment check", "谨慎环境确认"),
+        ("M4U1I0E1", 4.0, "uneasy idle", "不安待机"),
+        ("M4U0I0E1", 8.0, "idle", "待机"),
+    ],
+}
+
+STORY_DESCRIPTIONS = {
+    "wake-natural": "自然醒来：睡觉 -> 半梦半醒 -> 待机",
+    "wake-peaceful": "平和唤醒：轻声呼叫/缓慢靠近 -> 温柔回应 -> 积极回应",
+    "wake-touch": "轻柔触摸唤醒：接受触碰 -> 被碰确认 -> 享受互动",
+    "wake-startle-noise": "巨响惊醒：谨慎确认 -> 紧张确认 -> 恢复待机",
+    "wake-startle-approach": "突然贴近：谨慎确认 -> 害羞偷看 -> 谨慎回应",
+    "wake-physical": "抱起/晃动：接受身体互动 -> 不舒服收缩 -> 回避",
+    "wake-safety": "安全强制唤醒：安全保护 -> 谨慎确认 -> 恢复待机",
+}
+
+STORY_ALIASES = {
+    "wake-positive": "wake-peaceful",
+}
+
+STORY_KEY_BINDINGS = {
+    "1": "wake-natural",
+    "2": "wake-peaceful",
+    "3": "wake-touch",
+    "4": "wake-startle-noise",
+    "5": "wake-startle-approach",
+    "6": "wake-physical",
+    "7": "wake-safety",
+}
 
 
 def _base_vision():
@@ -179,7 +264,6 @@ def run_scenario(loop, speed):
 
 def run_manual(codes, hold):
     """手动模式：直接下发动作码，不经过决策引擎"""
-    from decision_engine import ACTION_NAMES
     print(f"[回放] 手动模式，命令文件: {os.path.abspath(DECISION_STATE_PATH)}")
     for code in codes:
         name = ACTION_NAMES.get(code, code)
@@ -195,16 +279,260 @@ def run_manual(codes, hold):
     print("[回放] 手动序列播完")
 
 
+def _decision_for_story_stage(
+        story_name, code, stage_index, stage_count, label_ascii, label_cn, hold):
+    if code.startswith("M"):
+        m, bits = code.split("U", 1)
+        u_text, bits = bits.split("I", 1)
+        i_text, e_text = bits.split("E", 1)
+        u_bit, i_bit, e_bit = int(u_text), int(i_text), int(e_text)
+    elif code in ("SAFETY_OVERRIDE", "COMMAND_STOP"):
+        m = code
+        u_bit = i_bit = e_bit = 0
+    else:
+        raise ValueError(f"互动剧本收到未知动作码: {code}")
+
+    return {
+        "action_code": code,
+        "action_name": ACTION_NAMES.get(code, label_cn),
+        "M": m,
+        "E": 60.0 if e_bit else 30.0,
+        "U": 60.0 if u_bit else 15.0,
+        "I": 65.0 if i_bit else 40.0,
+        "E_bit": e_bit,
+        "U_bit": u_bit,
+        "I_bit": i_bit,
+        "debug": {
+            "source": f"script: {story_name}",
+            "vision": f"stage {stage_index}/{stage_count}: {label_ascii}",
+            "audio": f"scripted hold={hold:.1f}s",
+            "asr": {"text": "", "text_len": 0},
+            "touch": "none",
+            "events": "scripted interaction stage",
+        },
+    }
+
+
+def run_story(story_name, speed):
+    canonical_name = STORY_ALIASES.get(story_name, story_name)
+    stages = STORIES[canonical_name]
+    stage_count = len(stages)
+    print(
+        f"[回放] 互动剧本: {canonical_name}，"
+        f"命令文件: {os.path.abspath(DECISION_STATE_PATH)}  速度x{speed}"
+    )
+    for stage_index, (code, hold, label_ascii, label_cn) in enumerate(stages, start=1):
+        decision = _decision_for_story_stage(
+            canonical_name, code, stage_index, stage_count, label_ascii, label_cn, hold
+        )
+        print(
+            f"[回放] 阶段 {stage_index}/{stage_count}: "
+            f"{code} {decision['action_name']}，保持{hold / speed:.1f}s"
+        )
+        deadline = time.monotonic() + hold / speed
+        while time.monotonic() < deadline:
+            write_decision(decision)
+            time.sleep(TICK_SECONDS / speed)
+
+    final_code = stages[-1][0]
+    print(f"[回放] 剧本结束，仿真保持最终动作: {final_code} {ACTION_NAMES.get(final_code, final_code)}")
+
+
+def print_story_list():
+    print("可用唤醒剧本:")
+    for story_name, description in STORY_DESCRIPTIONS.items():
+        print(f"  {story_name:<24} {description}")
+    print("\n兼容别名:")
+    for alias, target in STORY_ALIASES.items():
+        print(f"  {alias:<24} -> {target}")
+
+
+class _SingleKeyReader:
+    """把终端切成cbreak模式，并支持带超时的单键读取。"""
+
+    def __init__(self):
+        if not sys.stdin.isatty():
+            raise RuntimeError("交互式剧本需要在可输入按键的终端中运行")
+        self._fd = sys.stdin.fileno()
+        self._old_settings = None
+
+    def __enter__(self):
+        self._old_settings = termios.tcgetattr(self._fd)
+        tty.setcbreak(self._fd)
+        return self
+
+    def __exit__(self, *args):
+        if self._old_settings is not None:
+            termios.tcsetattr(self._fd, termios.TCSADRAIN, self._old_settings)
+
+    def read(self, timeout):
+        try:
+            ready, _, _ = select.select([sys.stdin], [], [], timeout)
+        except KeyboardInterrupt:
+            return "q"
+        if not ready:
+            return None
+        key = sys.stdin.read(1)
+        return "q" if key == "\x03" else key.lower()
+
+
+def _print_interactive_story_help(speed):
+    print("\n邦布唤醒剧本交互控制（按键后无需回车）")
+    print(f"命令文件: {os.path.abspath(DECISION_STATE_PATH)}  速度x{speed}")
+    for key, story_name in STORY_KEY_BINDINGS.items():
+        print(f"  {key}  {STORY_DESCRIPTIONS[story_name]}")
+    print("  0  中止当前剧本并回到待机")
+    print("  r  重播上次选择的剧本")
+    print("  h  重新显示帮助")
+    print("  q  退出驱动并保留仿真当前动作")
+
+
+def _interactive_idle_decision():
+    return _decision_for_story_stage(
+        "interactive", "M4U0I0E1", 0, 0, "operator standby", "待机", 0.0
+    )
+
+
+def _is_high_excitation(decision):
+    return bool(decision and decision.get("E_bit") == 1 and decision.get("I_bit") == 1)
+
+
+def run_interactive_stories(speed):
+    """在一个非阻塞事件循环中播放剧本，使按键能随时打断当前阶段。"""
+    _print_interactive_story_help(speed)
+    active_story = None
+    active_stages = None
+    stage_index = 0
+    stage_deadline = 0.0
+    current_decision = DecisionReader().read()
+    last_story = None
+    settle_until = 0.0
+    tick_timeout = min(0.1, max(0.01, TICK_SECONDS / speed))
+
+    def start_story(story_name, now):
+        nonlocal active_story, active_stages, stage_index, stage_deadline
+        nonlocal current_decision, last_story, settle_until
+        active_story = STORY_ALIASES.get(story_name, story_name)
+        if _is_high_excitation(current_decision):
+            settle_until = max(settle_until, now + INTER_STORY_IDLE_SECONDS / speed)
+        settle_seconds = max(0.0, settle_until - now) * speed
+        active_stages = list(STORIES[active_story])
+        if settle_seconds > 0.0:
+            active_stages.insert(
+                0,
+                ("M4U0I0E1", settle_seconds, "settle before sleep", "待机过渡"),
+            )
+        stage_index = 0
+        last_story = active_story
+        code, hold, label_ascii, label_cn = active_stages[stage_index]
+        current_decision = _decision_for_story_stage(
+            active_story, code, 1, len(active_stages), label_ascii, label_cn, hold
+        )
+        stage_deadline = now + hold / speed
+        print(f"\n[按键] 启动 {active_story}: {STORY_DESCRIPTIONS[active_story]}")
+        if settle_seconds > 0.0:
+            print(
+                f"[规则] 当前或刚才处于E1+I1，先待机{settle_seconds / speed:.1f}s，"
+                "再进入睡觉"
+            )
+        print(
+            f"[回放] 阶段 1/{len(active_stages)}: "
+            f"{code} {current_decision['action_name']}，保持{hold / speed:.1f}s"
+        )
+        write_decision(current_decision)
+
+    try:
+        with _SingleKeyReader() as keyboard:
+            while True:
+                key = keyboard.read(tick_timeout if active_story else 0.2)
+                now = time.monotonic()
+
+                if key == "q":
+                    print("\n[按键] 已退出，仿真保持当前动作")
+                    return
+                if key == "h":
+                    _print_interactive_story_help(speed)
+                elif key == "0":
+                    if _is_high_excitation(current_decision):
+                        settle_until = max(
+                            settle_until, now + INTER_STORY_IDLE_SECONDS / speed
+                        )
+                    active_story = None
+                    active_stages = None
+                    current_decision = _interactive_idle_decision()
+                    write_decision(current_decision)
+                    print("\n[按键] 已中止当前剧本并回到 M4U0I0E1 待机")
+                elif key == "r":
+                    if last_story is None:
+                        print("\n[按键] 尚未选择剧本，请先按 1-7")
+                    else:
+                        start_story(last_story, now)
+                elif key in STORY_KEY_BINDINGS:
+                    start_story(STORY_KEY_BINDINGS[key], now)
+
+                if active_story is None:
+                    continue
+
+                while active_story is not None and now >= stage_deadline:
+                    stage_index += 1
+                    if stage_index >= len(active_stages):
+                        final_code = active_stages[-1][0]
+                        print(
+                            f"[回放] {active_story} 结束，仿真保持最终动作: "
+                            f"{final_code} {ACTION_NAMES.get(final_code, final_code)}"
+                        )
+                        active_story = None
+                        active_stages = None
+                        break
+
+                    code, hold, label_ascii, label_cn = active_stages[stage_index]
+                    current_decision = _decision_for_story_stage(
+                        active_story, code, stage_index + 1, len(active_stages),
+                        label_ascii, label_cn, hold
+                    )
+                    stage_deadline += hold / speed
+                    print(
+                        f"[回放] 阶段 {stage_index + 1}/{len(active_stages)}: "
+                        f"{code} {current_decision['action_name']}，保持{hold / speed:.1f}s"
+                    )
+                    write_decision(current_decision)
+
+                if active_story is not None:
+                    write_decision(current_decision)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--loop", action="store_true", help="剧本循环播放")
     parser.add_argument("--speed", type=float, default=1.0, help="剧本播放速度倍率")
-    parser.add_argument("--codes", type=str, default=None,
-                        help="手动模式：逗号分隔的动作码序列，如 M4U0I0E1,M2U1I1E1")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--codes", type=str, default=None,
+                      help="手动模式：逗号分隔的动作码序列，如 M4U0I0E1,M2U1I1E1")
     parser.add_argument("--hold", type=float, default=5.0, help="手动模式每个动作保持秒数")
+    story_choices = sorted(set(STORIES) | set(STORY_ALIASES))
+    mode.add_argument("--story", choices=story_choices, default=None,
+                      help="命名互动剧本，如 wake-peaceful")
+    mode.add_argument("--interactive", action="store_true",
+                      help="用1-7单键交互调用七条唤醒剧本")
+    mode.add_argument("--list-stories", action="store_true", help="列出全部唤醒剧本")
     args = parser.parse_args()
 
-    if args.codes:
+    if args.speed <= 0:
+        parser.error("--speed必须大于0")
+
+    if args.interactive:
+        if args.loop:
+            parser.error("交互式剧本不使用--loop；可按r重播上次剧本")
+        run_interactive_stories(args.speed)
+    elif args.list_stories:
+        print_story_list()
+    elif args.story:
+        if args.loop:
+            parser.error("命名互动剧本不支持--loop，避免积极回应直接跳回睡觉")
+        run_story(args.story, args.speed)
+    elif args.codes:
         run_manual([c.strip() for c in args.codes.split(",") if c.strip()], args.hold)
     else:
         run_scenario(args.loop, args.speed)

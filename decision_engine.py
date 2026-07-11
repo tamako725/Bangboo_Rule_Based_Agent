@@ -6,10 +6,11 @@
 输出：M行为通道(M1-M4，另有SAFETY_OVERRIDE/COMMAND_STOP两个不参与EUI的特殊通道)
      + E/U/I连续值与离散位 + 最终动作编码(如"M2U0I1E1") + 动作中文名
 
-三层设计：
+四层设计：
     1. EUIEngine：E/U/I连续数值更新(目标值平滑追赶) + 事件型信号瞬时跳变 + 离散化迟滞
     2. MResolver：M1/M2/M4判断规则(M3依赖线路D触觉数据，暂未接入，恒不触发)
-    3. ActionSelector：把M+EUI位组合成最终动作编码，带切换确认延迟+最短播放时长+优先级打断
+    3. SemanticTransitionGuard：为睡眠唤醒和入睡降温插入必须完整经过的语义桥接动作
+    4. ActionSelector：把M+EUI位组合成最终动作编码，带切换确认延迟+最短播放时长+优先级打断
 
 C.5语义意图(12类)接入方式(按"这个分组在decision_engine里该怎么处理"分成5组)：
     安全直达(command_stop) -> 新增COMMAND_STOP通道，优先级仅次于物理安全事件，
@@ -102,8 +103,8 @@ M2_CONFIRM_SECONDS = 0.5   # M2的强/弱信号(关键词/command/挥手/伸手/
                             # 那一帧瞬间抢断当前动作，显得"抢答"——尤其是挥手/伸手这种手势信号，
                             # 稍微一晃就立刻打断，体验上过于敏感。
 
-# 每个动作的执行时长(秒)。现在全部是占位值3秒，后续动画师给出真实时长后，
-# 直接改这个字典里对应的数字就行，不用动其他任何代码。
+# 每个动作的执行时长(秒)。大部分仍是占位值3秒；已有明确动画时长的动作可在这里
+# 单独校准，后续替换资产时直接改对应数字即可，不用动其他代码。
 # 同优先级/更低优先级的候选动作，必须等当前动作的这个时长播完，才有资格被切换；
 # 更高优先级(比如安全反射层)可以无视这个时长立即打断，见ActionSelector.update()。
 ACTION_DURATIONS = {
@@ -133,7 +134,7 @@ ACTION_DURATIONS = {
     "M3U1I1E1": 3.0,  # 慌张被摸
     "M4U0I0E0": 3.0,  # 睡觉
     "M4U0I0E1": 3.0,  # 待机
-    "M4U0I1E0": 3.0,  # 半梦半醒
+    "M4U0I1E0": 8.0,  # 半梦半醒：覆盖睡觉渐出、完整渐入，并进入一段稳定循环
     "M4U0I1E1": 3.0,  # 安静陪伴
     "M4U1I0E0": 3.0,  # 厌倦休息
     "M4U1I0E1": 3.0,  # 不安待机
@@ -158,14 +159,21 @@ PRIORITY = {
     "M4": 5,
 }
 
-# ---------- M4空闲随机切换(展示功能) ----------
-# 长时间没有任何输入时，EUI会自然收敛到M4U0I0E0(睡觉)并卡在那里不动(因为没有任何信号
-# 再推动它变化)。这个机制专门用来打破这种"永远在睡觉"的状态：
-# 一旦系统卡在睡觉状态超过一定循环次数，就开始按给定权重随机在"睡觉/待机/安静陪伴"
-# 三者之间切换。每次选中一个动作后，用随机数决定"这个动作要完整循环几次才重新掷骰子"，
-# 不是固定等多少秒——这样即使以后动画师给的真实时长跟现在的3秒占位值不一样，
-# 等待时间会自动跟着按比例变化，不用手动重新计算。
-# 一旦被M1/M2/M3/安全事件打断离开M4，这个机制的状态会重置，下次重新卡够循环次数才会再触发。
+# 睡眠语义桥接：正常交互不能从睡觉直接进入E1+I1，也不能从高兴奋动作直接睡觉。
+# 桥接动作时长直接复用ACTION_DURATIONS，动画时长调整后规则会自动跟随。
+SLEEP_ACTION_CODE = "M4U0I0E0"
+WAKE_BRIDGE_ACTION_CODE = "M4U0I1E0"       # 半梦半醒：低兴奋唤醒
+COOLDOWN_BRIDGE_ACTION_CODE = "M4U0I1E1"   # 安静陪伴：入睡前降温
+URGENT_ACTION_CODES = ("SAFETY_OVERRIDE", "COMMAND_STOP")
+
+# ---------- M4空闲随机切换(保留但不打断睡觉) ----------
+# 睡觉(M4U0I0E0)是稳定休息态：自然进入后必须一直保持，直到被M1/M2/M3/安全事件/
+# 语音停止等真实输入打断。不能为了展示效果自动切回待机，否则动作库会播放睡觉渐出，
+# 之后再重新渐入，看起来像在循环"渐入-循环-渐出"。
+#
+# 下面几个随机切换参数保留给以后若需要"非睡觉M4动作"之间做展示轮换使用；当前
+# M4_IDLE_CYCLE_ENABLED 默认为False，M4IdleCycler.update() 会直接返回自然动作码。
+M4_IDLE_CYCLE_ENABLED = False
 M4_IDLE_CYCLE_MIN_LOOPS = 15   # 重新掷骰子前，当前动作至少要完整循环这么多次(随机范围下限)
 M4_IDLE_CYCLE_MAX_LOOPS = 25   # 随机范围上限
                                 # (按3秒占位时长算，15-25次约等于45-75秒，落在"分钟级"区间；
@@ -557,24 +565,10 @@ def build_action_code(m, eui_bits):
 
 class M4IdleCycler:
     """
-    展示功能：避免机器人长时间卡在M4U0I0E0(睡觉)不动。
+    M4空闲展示轮换器。
 
-    长时间没有任何输入时，EUI会自然收敛到M4U0I0E0并停在那里(没有信号再推动它变化)。
-    这个类专门监控这种情况：一旦"EUI位算出来的原始结果"持续是M4U0I0E0超过
-    M4_IDLE_CYCLE_MIN_LOOPS个循环，就开始按M4_IDLE_CYCLE_WEIGHTS给定的权重，
-    随机在"睡觉/待机/安静陪伴"三者间选一个，用它覆盖掉原本的EUI结果。
-
-    每次选中一个动作后，用随机数(M4_IDLE_CYCLE_MIN_LOOPS到MAX_LOOPS之间)决定
-    "这个动作要完整循环几次才重新掷骰子"，不是固定等多少秒——等待的实际秒数
-    = 随机次数 × 这个动作自己的时长，动作时长变了(比如以后动画师给了真实数据)，
-    等待时间会自动跟着按比例变化。
-
-    只要系统离开M4(被M1/M2/M3/安全事件打断)，这里的计时和随机状态会整体重置，
-    下次重新卡回睡觉状态并循环够次数，才会再次触发。
-
-    注意：这里监控的是"EUI原始算出来的状态"，不是"当前实际播放的动作"——
-    两者可能不一致，因为ActionSelector还要等动作播完才会真正切换过去，
-    这里只关心"系统本该处于睡觉状态"这件事本身持续了多久循环，跟播放进度无关。
+    睡觉(M4U0I0E0)不参与展示轮换。只要自然状态是睡觉，就直接保持睡觉，
+    让动作库停留在睡觉loop；离开睡觉只能来自上层真实输入导致的动作码变化。
     """
 
     def __init__(self):
@@ -606,21 +600,19 @@ class M4IdleCycler:
             self.reset()
             return natural_code
 
-        if not self.cycling_active:
-            if natural_code != "M4U0I0E0":
-                # 不在睡觉状态，正常走原始结果，睡觉计时清零
-                self.sleep_since = None
-                return natural_code
+        if not M4_IDLE_CYCLE_ENABLED or natural_code == "M4U0I0E0":
+            self.reset()
+            return natural_code
 
-            # 在睡觉状态，开始/继续按"循环了几次"计时
+        if not self.cycling_active:
+            # 当前保留给未来非睡觉M4轮换；默认不会从睡觉态触发。
             if self.sleep_since is None:
                 self.sleep_since = now
-            sleep_duration = _duration_of("M4U0I0E0")
-            loops_elapsed = (now - self.sleep_since) / sleep_duration if sleep_duration > 0 else 0
+            current_duration = _duration_of(natural_code)
+            loops_elapsed = (now - self.sleep_since) / current_duration if current_duration > 0 else 0
             if loops_elapsed < M4_IDLE_CYCLE_MIN_LOOPS:
                 return natural_code
 
-            # 循环够次数了，正式进入随机切换模式，立刻掷第一次骰子
             self.cycling_active = True
             self._reroll(now)
             return self.current_override_code
@@ -634,9 +626,103 @@ class M4IdleCycler:
         return self.current_override_code
 
 
+def _is_e1_i1_action(code):
+    """E1+I1是需要经过唤醒/降温桥接的高兴奋组合。"""
+    return code.startswith("M") and "I1" in code and code.endswith("E1")
+
+
+class SemanticTransitionGuard:
+    """
+    在自然目标和ActionSelector之间插入两条语义约束：
+
+    1. 离开睡觉后，必须完整经过一个非E1+I1动作，才能进入E1+I1。
+       如果第一个目标已经是E1+I1，则插入“半梦半醒”；否则第一个低兴奋目标
+       本身就是唤醒动作，并被保持一个完整配置时长。
+    2. 高兴奋动作不能直接进入睡觉，先插入“安静陪伴”。安静陪伴到睡觉是
+       同优先级切换，ActionSelector会保证它完整播放到下一循环边界。
+
+    SAFETY_OVERRIDE和COMMAND_STOP始终绕过桥接，保留紧急打断能力。
+    """
+
+    def __init__(self):
+        self._mode = None
+        self._bridge_code = None
+        self._bridge_started_at = None
+
+    def reset(self):
+        self._mode = None
+        self._bridge_code = None
+        self._bridge_started_at = None
+
+    def _start(self, mode, bridge_code):
+        self._mode = mode
+        self._bridge_code = bridge_code
+        self._bridge_started_at = None
+
+    def _update_wake_bridge(self, current_code, desired_code, current_started_at, now):
+        if desired_code == SLEEP_ACTION_CODE:
+            self.reset()
+            return desired_code
+
+        if current_code != self._bridge_code:
+            return self._bridge_code
+
+        if self._bridge_started_at is None:
+            self._bridge_started_at = current_started_at
+
+        bridge_duration = _duration_of(self._bridge_code)
+        if now - self._bridge_started_at < bridge_duration:
+            return self._bridge_code
+
+        self.reset()
+        return desired_code
+
+    def _update_cooldown_bridge(self, current_code, desired_code):
+        if desired_code != SLEEP_ACTION_CODE:
+            self.reset()
+            return desired_code
+
+        if current_code != self._bridge_code:
+            return self._bridge_code
+
+        # 从安静陪伴到睡觉是同M、同优先级切换；此处放行后，ActionSelector仍会
+        # 等候候选稳定和下一循环边界，因此安静陪伴至少完整播放一轮。
+        self.reset()
+        return desired_code
+
+    def update(self, current_code, desired_code, current_started_at, now):
+        if desired_code in URGENT_ACTION_CODES:
+            self.reset()
+            return desired_code
+
+        if self._mode == "wake":
+            return self._update_wake_bridge(current_code, desired_code, current_started_at, now)
+        if self._mode == "cooldown":
+            return self._update_cooldown_bridge(current_code, desired_code)
+
+        if current_code == SLEEP_ACTION_CODE and desired_code != SLEEP_ACTION_CODE:
+            bridge_code = (
+                WAKE_BRIDGE_ACTION_CODE
+                if _is_e1_i1_action(desired_code)
+                else desired_code
+            )
+            self._start("wake", bridge_code)
+            return bridge_code
+
+        current_is_high_excitation = (
+            _is_e1_i1_action(current_code)
+            and current_code != COOLDOWN_BRIDGE_ACTION_CODE
+        )
+        if current_is_high_excitation and desired_code == SLEEP_ACTION_CODE:
+            self._start("cooldown", COOLDOWN_BRIDGE_ACTION_CODE)
+            return COOLDOWN_BRIDGE_ACTION_CODE
+
+        return desired_code
+
+
 class ActionSelector:
     """
-    接收外部已经算好的目标动作编码(可能是EUI位算出来的，也可能是M4IdleCycler随机覆盖的)，
+    接收外部已经算好的目标动作编码(默认就是EUI位算出来的自然动作码)，
     做切换确认+循环边界保护，避免状态抖动/动画在循环播放中途被打断，
     同时允许高优先级立即打断低优先级。
 
@@ -722,6 +808,7 @@ class RuleBasedDecisionEngine:
         self.eui_engine = EUIEngine()
         self.m_resolver = MResolver()
         self.m4_idle_cycler = M4IdleCycler()
+        self.semantic_transition_guard = SemanticTransitionGuard()
         self.action_selector = ActionSelector()
 
     def update(self, vision_state, audio_state, touch_state=None, safety_state=None,
@@ -735,6 +822,13 @@ class RuleBasedDecisionEngine:
 
         natural_code = build_action_code(m, eui_bits)
         final_code = self.m4_idle_cycler.update(m, natural_code, now)
+
+        final_code = self.semantic_transition_guard.update(
+            current_code=self.action_selector.current_action_code,
+            desired_code=final_code,
+            current_started_at=self.action_selector.action_started_at,
+            now=now,
+        )
 
         action = self.action_selector.update(final_code, now)
 
