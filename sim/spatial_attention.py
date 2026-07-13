@@ -27,6 +27,8 @@ MAX_TARGET_YAW_DEG = 25.0
 # replaces this baseline while the frame mask is active.
 AUTHORED_TARGET_YAW_DEG = {
     "M1U0I1E1": -10.0,
+    # M1U0I1E0 aliases the M2U0I0E0 BVH in action_motion_library.py.
+    "M1U0I1E0": -10.0,
     "M2U0I0E0": -10.0,
     "M2U0I0E1": -10.0,
     "M2U0I1E0": -10.0,
@@ -53,7 +55,6 @@ SOURCE_TURN_RANGES = {
     ),
     ("M2U0I0E0", "single"): ((80.0, 95.0), (125.0, 140.0)),
     ("M2U0I0E1", "single"): ((80.0, 100.0), (130.0, 171.0)),
-    ("M2U0I1E0", "single"): ((40.0, 55.0), (150.0, 165.0)),
     ("M2U1I1E1", "single"): ((0.0, 9.0), (116.0, 137.0)),
     ("M4U1I1E0", "single"): ((106.0, 152.0), (316.0, 459.0)),
 }
@@ -118,12 +119,21 @@ def attention_weight_for_context(context):
             _window_weight(frame, 10.0, 27.0, 103.0, 120.0),
             _window_weight(frame, 130.0, 147.0, 223.0, 240.0),
         )
+    # 温和找人复用M2U0I0E0的BVH，但其语义是持续搜寻当前用户，整段保持人脸跟踪。
+    if code == "M1U0I1E0" and phase == "single":
+        return 1.0
     if code == "M2U0I0E0" and phase == "single":
         return _window_weight(frame, 80.0, 95.0, 125.0, 140.0)
     if code == "M2U0I0E1" and phase == "single":
         return _window_weight(frame, 80.0, 100.0, 130.0, 171.0)
-    if code == "M2U0I1E0" and phase == "single":
-        return _window_weight(frame, 40.0, 55.0, 150.0, 165.0)
+    if code == "M2U0I1E0":
+        # The action library splits this response into a 0-150 frame body,
+        # a held pose, and a 150-165 frame exit. Keep the user's gaze through
+        # the body and release it only while that independent exit plays.
+        if phase in ("entry", "loop"):
+            return 1.0
+        if phase == "exit":
+            return _segment_fade_out(frame, frame_count)
     if code == "M2U0I1E1":
         if phase in ("entry", "loop"):
             return 1.0

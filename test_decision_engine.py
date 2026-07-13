@@ -4,7 +4,7 @@
 
 import sys
 sys.path.insert(0, ".")
-from decision_engine import RuleBasedDecisionEngine, ACTION_SWITCH_CONFIRM_SECONDS, ACTION_MIN_DURATION_SECONDS
+from decision_engine import RuleBasedDecisionEngine, ACTION_SWITCH_CONFIRM_SECONDS
 
 
 def empty_vision_state():

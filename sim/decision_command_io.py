@@ -41,6 +41,10 @@ def write_decision(decision, path=DECISION_STATE_PATH):
         "debug": decision.get("debug", {}),
         "timestamp": time.time(),
     }
+    # 回放剧本可选地携带仿真人脸目标坐标。实时决策没有该字段，因而不会
+    # 覆盖操作者在 Isaac 窗口内通过键盘调整的目标位置。
+    if decision.get("face_target") is not None:
+        payload["face_target"] = decision["face_target"]
     dir_name = os.path.dirname(os.path.abspath(path)) or "."
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, prefix=".bombu_decision_", suffix=".tmp")
     try:

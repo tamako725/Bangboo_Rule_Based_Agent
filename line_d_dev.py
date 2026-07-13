@@ -400,7 +400,11 @@ class MovementDetector:
             if self._pickup_since is None:
                 self._pickup_since = now
             if now - self._pickup_since >= BEING_CARRIED_PICKUP_MIN_SECONDS:
-                self._being_carried = True
+                if not self._being_carried:
+                    self._being_carried = True
+                    # The quiet period must be measured after entering the
+                    # carried state, not inherited from before pickup.
+                    self._quiet_since = None
         else:
             self._pickup_since = None
 
@@ -826,9 +830,11 @@ def _self_test():
 
     # 持续转动够久，确认"拿起来了"
     t += 1.0
-    for _ in range(10):
+    sample_interval = 0.05
+    sample_count = int(BEING_CARRIED_PICKUP_MIN_SECONDS / sample_interval) + 2
+    for _ in range(sample_count):
         result = movement_detector.update(20.0, 0.0, 0.0, 0.0, 0.0, False, t)
-        t += 0.05
+        t += sample_interval
     assert result is True, "持续转动够久应该判定为being_moved"
 
     # 拿起来之后，即使陀螺仪立刻安静下来(手很稳地举着，roll/pitch纹丝不动)，

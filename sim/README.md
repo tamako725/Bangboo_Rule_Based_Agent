@@ -19,7 +19,7 @@
   三段式动画为待机(M4U0I0E1)、安静陪伴(M4U0I1E1)、睡觉(M4U0I0E0)、半梦半醒(M4U0I1E0)、
   开心撒娇热烈欢迎(M2U0I1E1)、受惊生气抗议(M2U1I0E1)、戒备偷看(M2U1I1E0)；
   连贯动画为主动邀请关注(M1U0I1E1)、低强度接收(M2U0I0E0)、短促确认(M2U0I0E1)、
-  温柔回应(M2U0I1E0)、害羞慌张(M2U1I1E1)、装睡偷看(M4U1I1E0)。
+  害羞慌张(M2U1I1E1)、装睡偷看(M4U1I1E0)；温柔回应(M2U0I1E0)在运行时切为主体段和独立渐出段。
   三段式动作按"渐入→循环→渐出"相位状态机播放：
   切入播渐入后无缝进循环；首尾不闭合的循环段自动裁切出闭合周期播放，避免回绕抖动；
   连贯动画播完整段后自动贝塞尔切回待机；同一个外部动作码保持不变时不会重复触发；
@@ -107,7 +107,7 @@ python sim/bangboo_head_sim.py --disable_face_target
 | `M1U0I1E1` | 10-27 转向，103-120 转开；第二拍使用对应的 130-147、223-240 |
 | `M2U0I0E0` | 80-95 转向，125-140 退出 |
 | `M2U0I0E1` | 80-100 转向，101-130 锁定，130-171 退出 |
-| `M2U0I1E0` | 40-55 转向，55-150 围绕目标表演，150-165 退出 |
+| `M2U0I1E0` | 0-150 全程围绕目标表演，150-165 仅在动作切换时播放独立渐出 |
 | `M2U0I1E1` | 三段动作均围绕当前人脸方向表演 |
 | `M2U1I1E0` | 0-13 首次转向；后续转开与多次小幅偷看按源 yaw 进度重定向 |
 | `M2U1I1E1` | 0-9 确定方向，116-137 退出 |
@@ -160,6 +160,8 @@ python sim/replay_decision_driver.py --loop    # 循环播放
 ```bash
 python sim/replay_decision_driver.py --list-stories
 python sim/replay_decision_driver.py --story 轻声唤醒
+# 重放 2026-07-14 的实际人脸注视联调轨迹（同时驱动人脸Marker坐标）
+python sim/replay_decision_driver.py --story 现场人脸注视互动
 
 # 交互模式：启动后直接按1-7选择剧本，不需要回车
 python sim/replay_decision_driver.py --interactive

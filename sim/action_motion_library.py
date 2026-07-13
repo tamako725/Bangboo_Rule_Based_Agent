@@ -7,8 +7,9 @@
            M2U0I1E1 开心撒娇热烈欢迎  M2U1I0E1 受惊生气抗议
            M2U1I1E0 戒备偷看
     连贯动画：M1U0I1E1 主动邀请关注  M2U0I0E0 低强度接收
-             M2U0I0E1 短促确认      M2U0I1E0 温柔回应
-             M2U1I1E1 害羞慌张      M4U1I1E0 装睡偷看
+             M2U0I0E1 短促确认      M2U1I1E1 害羞慌张
+             M4U1I1E0 装睡偷看
+    运行时切分：M2U0I1E0 温柔回应（主段 + 保持 + 独立渐出）
     每组动画 = 渐入(entry) + 循环(loop) + 渐出(exit) 三段，相位状态机：
         切入 -> 播一遍渐入 -> 无缝进入循环（资产的段边界帧是连续的）
         循环 -> 在loop段内部裁切出首尾闭合周期播放，避免回绕跳变
@@ -95,13 +96,27 @@ SINGLE_MOTIONS = {
     "M1U0I1E1": ("M1-U0-I1-E1 主动邀请关注", "邦布M1-U0-I1-E1动画.bvh"),
     "M2U0I0E0": ("M2-U0-I0-E0 低强度接收", "邦布M2-U0-I0-E0动画.bvh"),
     "M2U0I0E1": ("M2-U0-I0-E1 短促确认", "邦布M2-U0-I0-E1动画.bvh"),
-    "M2U0I1E0": ("M2-U0-I1-E0 温柔回应", "邦布M2-U0-I1-E0动画.bvh"),
     "M2U1I1E1": ("M2-U1-I1-E1 害羞慌张", "邦布M2-U1-I1-E1动画.bvh"),
     "M4U1I1E0": ("M4-U1-I1-E0 装睡偷看", "邦布M4-U1-I1-E0动画.bvh"),
 }
 
-# 没有专属动画、复用其他组动画的动作码
-MOTION_ALIASES = {}
+# 从单一BVH运行时切出的主段和收尾段。主段保持在其末帧，只有动作切换时才播放
+# 独立的渐出段；起止帧各自包含边界帧，保证主段和渐出段连续。
+SPLIT_SINGLE_MOTIONS = {
+    "M2U0I1E0": (
+        "M2-U0-I1-E0 温柔回应",
+        "邦布M2-U0-I1-E0动画.bvh",
+        150,
+        165,
+    ),
+}
+
+# 没有专属动画、复用其他组动画的动作码。
+# M1U0I1E0 的“温和找人”用 M2U0I0E0 的已验证单段 BVH 表现；空间注视帧段
+# 在 spatial_attention.py 中与 M2U0I0E0 同步配置。
+MOTION_ALIASES = {
+    "M1U0I1E0": "M2U0I0E0",
+}
 
 # 姿态用5个"语义角度"描述（度）：[头pitch, 头roll, 头yaw, 耳pitch, 耳roll]
 # 头部三项就是脖子关节角(中性位=0)；耳朵两项是基于URDF零位的左耳语义偏移，
@@ -354,6 +369,31 @@ def _load_motion_groups():
         motions[code] = _AnimatedMotion.single(
             load_bvh_motion(os.path.join(base, file_name), reference=ref)
         )
+    for code, (folder, file_name, body_end_frame, exit_end_frame) in SPLIT_SINGLE_MOTIONS.items():
+        base = os.path.join(MOTION_DIR, folder)
+        full_motion = load_bvh_motion(os.path.join(base, file_name), reference=ref)
+        frames = full_motion["targets"]
+        if not 0 < body_end_frame < exit_end_frame < len(frames):
+            raise ValueError(f"{code} 的运行时切分帧范围无效")
+
+        def segment(start_frame, end_frame):
+            targets = frames[start_frame:end_frame + 1].copy()
+            return {
+                "targets": targets,
+                "fps": full_motion["fps"],
+                "duration": len(targets) / full_motion["fps"],
+                "clipped_frames": 0,
+            }
+
+        hold = {
+            "targets": frames[body_end_frame:body_end_frame + 1].copy(),
+            "fps": full_motion["fps"],
+            "duration": 0.0,
+            "clipped_frames": 0,
+        }
+        motions[code] = _AnimatedMotion(
+            segment(0, body_end_frame), hold, segment(body_end_frame, exit_end_frame)
+        )
     for alias, target in MOTION_ALIASES.items():
         motions[alias] = motions[target]
     return motions
@@ -425,11 +465,11 @@ class ActionMotionLibrary:
             return "未开始"
         if code in URGENT_CODES:
             return "特殊通道"
-        if code in MOTION_ALIASES:
-            return "复用三段式动画"
         motion = self._motions.get(code)
         if motion is None:
             return "固定姿态"
+        if code in MOTION_ALIASES:
+            return "复用连贯动画" if motion.is_single else "复用三段式动画"
         return "连贯动画" if motion.is_single else "三段式动画"
 
     def playback_context(self, t):

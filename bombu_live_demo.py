@@ -83,6 +83,12 @@ except ImportError:
     tty = None
 
 import cv2
+import numpy as np
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    Image = ImageDraw = ImageFont = None
 
 import line_b_dev as lb
 from decision_engine import ACTION_NAMES, RuleBasedDecisionEngine
@@ -94,6 +100,10 @@ KEYBOARD_TOUCH_ENABLED = os.environ.get("BOMBU_KEYBOARD_TOUCH", "1") != "0"
 KEYBOARD_TOUCH_HOLD_SECONDS = float(os.environ.get("BOMBU_KEYBOARD_TOUCH_HOLD_SECONDS", "1.0"))
 TERMINAL_KEYS_ENABLED = os.environ.get("BOMBU_TERMINAL_KEYS", "1") != "0"
 STARTUP_IDLE_SECONDS = float(os.environ.get("BOMBU_STARTUP_IDLE_SECONDS", "0"))
+CJK_FONT_PATH = os.environ.get(
+    "BOMBU_CJK_FONT_PATH", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+)
+_cjk_fonts = {}
 
 DEFAULT_AUDIO_STATE = {
     "speech_detected": False,
@@ -141,6 +151,26 @@ KEYBOARD_TOUCH_MAP = {
     "8": ("hand", "hold", 1000),
     "9": ("belly", "hold", 1000),
 }
+
+
+def draw_unicode_text(frame, text, origin, font_size, color):
+    """Draw Unicode text on an OpenCV BGR frame, falling back to Hershey if needed."""
+    if Image is None:
+        cv2.putText(frame, text, origin, cv2.FONT_HERSHEY_SIMPLEX, font_size / 30.0, color, 1)
+        return
+
+    try:
+        font = _cjk_fonts.get(font_size)
+        if font is None:
+            font = ImageFont.truetype(CJK_FONT_PATH, font_size)
+            _cjk_fonts[font_size] = font
+    except OSError:
+        cv2.putText(frame, text, origin, cv2.FONT_HERSHEY_SIMPLEX, font_size / 30.0, color, 1)
+        return
+
+    image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    ImageDraw.Draw(image).text(origin, text, font=font, fill=tuple(reversed(color)))
+    frame[:] = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
 
 
 class AudioStateReader:
@@ -814,13 +844,12 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
         cv2.putText(frame, line4, (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 0), 1)
         cv2.putText(frame, line5, (10, 125), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 150, 255), 1)
         # 决策结果用更大字号、更显眼的颜色，跟上面的原始感知信号区分开
-        cv2.putText(frame, line6, (10, 165), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
+        draw_unicode_text(frame, line6, (10, 140), 24, (0, 255, 0))
         cv2.putText(frame, line7, (10, 200), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
-        cv2.putText(frame, line8, (10, 230), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (150, 255, 150), 1)
+        draw_unicode_text(frame, line8, (10, 210), 18, (150, 255, 150))
 
         if safety_state.get("is_triggered"):
-            cv2.putText(frame, "!! SAFETY_OVERRIDE (跌落/安全事件) !!", (10, 260),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+            draw_unicode_text(frame, "!! SAFETY_OVERRIDE (跌落/安全事件) !!", (10, 240), 22, (0, 0, 255))
 
         if not display_enabled:
             continue

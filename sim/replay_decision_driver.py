@@ -21,6 +21,10 @@
     4. 交互式剧本：用单键启动、切换或停止七条唤醒剧本，不需要按回车。
         python sim/replay_decision_driver.py --interactive
 
+    "现场人脸注视互动"记录了 2026-07-14 的一段实际实时联调轨迹。它除了
+    写动作码外，还会写入可选的人脸目标坐标，以便 Isaac 复现靠近和横向移动。
+        python sim/replay_decision_driver.py --story 现场人脸注视互动
+
 配合仿真端使用（另开一个终端）：
     python sim/bangboo_head_sim.py
 """
@@ -99,11 +103,31 @@ STORIES = {
         ("M4U1I0E1", 4.0, "uneasy idle", "不安待机"),
         ("M4U0I0E1", 8.0, "idle", "待机"),
     ],
+    # 由 2026-07-14 的实时联调终端轨迹整理而来。原日志未记录每次切换的
+    # 精确时刻，连续的重复切换在这里合并成可复现的行为阶段。
+    # 可选第五项为人脸目标的 (x, y, z) 米坐标；Isaac 读取后会限制在安全边界内。
+    "现场人脸注视互动": [
+        ("M2U0I1E0", 6.0, "gentle response at initial target", "温柔回应，注视来访者", (0.65, 0.00, 0.48)),
+        ("M2U0I1E0", 5.0, "target approaches center", "温柔回应，目标靠近", (0.40, 0.00, 0.48)),
+        ("M2U0I1E0", 4.0, "target moves to left", "温柔回应，目标移向左侧", (0.40, 0.15, 0.48)),
+        ("M2U1I1E0", 6.0, "cautious response", "谨慎但想回应", (0.40, -0.20, 0.48)),
+        ("M1U1I1E0", 4.0, "shy peek", "害羞偷看", (0.40, -0.20, 0.48)),
+        ("M2U1I1E0", 5.0, "cautious response resumes", "谨慎但想回应", (0.40, -0.40, 0.48)),
+        ("M1U0I1E0", 6.0, "gentle search tracks face", "温和找人，持续追踪", (0.40, -0.40, 0.48)),
+        ("M2U0I1E0", 6.0, "gentle response tracks face", "温柔回应，持续追踪", (0.40, -0.40, 0.48)),
+        ("M1U0I1E0", 5.0, "gentle search repeats", "温和找人，再次确认", (0.40, -0.25, 0.48)),
+        ("M2U0I1E0", 5.0, "gentle response settles", "温柔回应，安定注视", (0.40, -0.25, 0.48)),
+        ("M4U0I1E0", 8.0, "half awake", "半梦半醒", (0.40, -0.25, 0.48)),
+        ("M4U0I0E0", 8.0, "sleep", "睡觉", (0.40, -0.25, 0.48)),
+    ],
 }
 
 # 命名剧本与交互式剧本共用相同收尾，避免某条路径结束后停在高兴奋动作。
-for _story_stages in STORIES.values():
-    _story_stages.extend(STORY_CLOSING_STAGES)
+# 现场记录本身已经以睡觉结束，不能再次把它拉回待机再入睡。
+STORIES_WITH_RECORDED_ENDING = {"现场人脸注视互动"}
+for _story_name, _story_stages in STORIES.items():
+    if _story_name not in STORIES_WITH_RECORDED_ENDING:
+        _story_stages.extend(STORY_CLOSING_STAGES)
 
 STORY_DESCRIPTIONS = {
     "自然苏醒": "自然醒来；收尾：待机 -> 半梦半醒 -> 睡觉",
@@ -113,6 +137,7 @@ STORY_DESCRIPTIONS = {
     "突然靠近": "用户突然贴近；收尾：待机 -> 半梦半醒 -> 睡觉",
     "抱起晃动": "抱起/晃动后的自护；收尾：待机 -> 半梦半醒 -> 睡觉",
     "安全自护": "安全强制唤醒和恢复；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "现场人脸注视互动": "实测注视轨迹：靠近、横向移动、谨慎回应、找人/回应，最终入睡",
 }
 
 STORY_ALIASES = {
@@ -305,7 +330,8 @@ def run_manual(codes, hold):
 
 
 def _decision_for_story_stage(
-        story_name, code, stage_index, stage_count, label_ascii, label_cn, hold):
+        story_name, code, stage_index, stage_count, label_ascii, label_cn, hold,
+        face_target=None):
     if code.startswith("M"):
         m, bits = code.split("U", 1)
         u_text, bits = bits.split("I", 1)
@@ -317,7 +343,7 @@ def _decision_for_story_stage(
     else:
         raise ValueError(f"互动剧本收到未知动作码: {code}")
 
-    return {
+    decision = {
         "action_code": code,
         "action_name": ACTION_NAMES.get(code, label_cn),
         "M": m,
@@ -336,6 +362,11 @@ def _decision_for_story_stage(
             "events": "scripted interaction stage",
         },
     }
+    if face_target is not None:
+        if len(face_target) != 3:
+            raise ValueError(f"互动剧本人脸目标必须是3个坐标: {face_target!r}")
+        decision["face_target"] = [float(value) for value in face_target]
+    return decision
 
 
 def _play_closing_stages(story_name, speed):
@@ -365,13 +396,19 @@ def run_story(story_name, speed):
         f"[回放] 互动剧本: {canonical_name}，"
         f"命令文件: {os.path.abspath(DECISION_STATE_PATH)}  速度x{speed}"
     )
-    for stage_index, (code, hold, label_ascii, label_cn) in enumerate(stages, start=1):
+    for stage_index, stage in enumerate(stages, start=1):
+        code, hold, label_ascii, label_cn = stage[:4]
+        face_target = stage[4] if len(stage) > 4 else None
         decision = _decision_for_story_stage(
-            canonical_name, code, stage_index, stage_count, label_ascii, label_cn, hold
+            canonical_name, code, stage_index, stage_count, label_ascii, label_cn, hold,
+            face_target=face_target,
         )
+        target_text = ""
+        if face_target is not None:
+            target_text = "，人脸目标=(%.2f, %.2f, %.2f)m" % tuple(face_target)
         print(
             f"[回放] 阶段 {stage_index}/{stage_count}: "
-            f"{code} {decision['action_name']}，保持{hold / speed:.1f}s"
+            f"{code} {decision['action_name']}，保持{hold / speed:.1f}s{target_text}"
         )
         deadline = time.monotonic() + hold / speed
         while time.monotonic() < deadline:

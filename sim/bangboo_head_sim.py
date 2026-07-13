@@ -399,12 +399,28 @@ class FaceTargetMarker:
         for axis, amount in enumerate(delta):
             lo, hi = FACE_TARGET_BOUNDS[axis]
             values[axis] = min(max(values[axis] + float(amount), lo), hi)
+        self._set_values(values, source="keyboard")
+
+    def set_position(self, position, source="script"):
+        """Set the marker from a replay command while retaining target safety bounds."""
+        if len(position) != 3:
+            raise ValueError("face_target must contain exactly three coordinates")
+        values = []
+        for axis, raw_value in enumerate(position):
+            lo, hi = FACE_TARGET_BOUNDS[axis]
+            values.append(min(max(float(raw_value), lo), hi))
+        self._set_values(values, source=source)
+
+    def _set_values(self, values, source):
+        current = self.position_tuple()
+        if all(abs(value - old_value) < 1e-6 for value, old_value in zip(values, current)):
+            return
         self._position[0] = torch.tensor(
             values, dtype=self._position.dtype, device=self._position.device
         )
         self.visualize()
         print(
-            "[face-target] position=(%.2f, %.2f, %.2f)m" % tuple(values),
+            "[face-target] %s position=(%.2f, %.2f, %.2f)m" % (source, *values),
             flush=True,
         )
 
@@ -789,6 +805,7 @@ def main():
     phase_since = 0.0
     last_report_time = 0.0
     decision = None
+    last_invalid_face_target = None
 
     while simulation_app.is_running():
         if keyboard_touch_bridge is not None:
@@ -801,6 +818,22 @@ def main():
             else:
                 decision = reader.read()
                 code = decision["action_code"]
+
+            if face_target_enabled and decision is not None:
+                scripted_face_target = decision.get("face_target")
+                if scripted_face_target is not None:
+                    try:
+                        face_target.set_position(scripted_face_target)
+                        last_invalid_face_target = None
+                    except (TypeError, ValueError) as exc:
+                        invalid_value = repr(scripted_face_target)
+                        if invalid_value != last_invalid_face_target:
+                            print(
+                                f"[face-target] ignored invalid scripted target "
+                                f"{invalid_value}: {exc}",
+                                flush=True,
+                            )
+                            last_invalid_face_target = invalid_value
 
             if code != last_code:
                 print(f"[sim] 动作切换 -> {action_name_of(code)}")

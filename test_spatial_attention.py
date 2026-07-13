@@ -63,13 +63,13 @@ class SpatialAttentionTests(unittest.TestCase):
         original[3:] = (0.1, 0.2, -0.1, -0.2)
         result = controller.modify_pose(
             original,
-            context("M2U0I1E0", 100),
+            context("M2U0I1E0", 100, phase="entry"),
             0.0,
         )
         self.assertAlmostEqual(np.rad2deg(result[2]), desired_yaw_deg, places=6)
         np.testing.assert_allclose(result[3:], original[3:])
 
-    def test_mid_turn_uses_source_turn_progress(self):
+    def test_response_preserves_face_target_from_first_frame(self):
         controller = SpatialAttentionController()
         desired_yaw_deg = 20.0
         controller.update_target_vector(
@@ -77,10 +77,40 @@ class SpatialAttentionTests(unittest.TestCase):
         )
         original = np.zeros(7)
         original[2] = np.deg2rad(-5.0)
-        result = controller.modify_pose(original, context("M2U0I1E0", 48), 0.0)
-        progress = (0.25 - (-5.0)) / (0.25 - (-10.0))
-        expected_yaw = -5.0 + progress * (desired_yaw_deg - (-10.0))
+        result = controller.modify_pose(
+            original, context("M2U0I1E0", 48, phase="entry"), 0.0
+        )
+        # The clip's authored yaw residual remains, but target alignment is
+        # already fully active from the first frame.
+        expected_yaw = -5.0 + (desired_yaw_deg - (-10.0))
         self.assertAlmostEqual(np.rad2deg(result[2]), expected_yaw, places=6)
+
+    def test_response_has_independent_exit_segment(self):
+        library = ActionMotionLibrary()
+        code = "M2U0I1E0"
+        motion = library._motions[code]
+        self.assertFalse(motion.is_single)
+        self.assertAlmostEqual(motion.entry.duration, 151.0 / 24.0, places=3)
+        self.assertAlmostEqual(motion.exit.duration, 16.0 / 24.0, places=3)
+
+        library.get_targets(code, 0.0)
+        now = motion.entry.duration + 0.1
+        library.get_targets(code, now)
+        self.assertEqual(library.phase, "loop")
+
+        library.get_targets("M4U0I0E1", now + 0.01)
+        self.assertEqual(library.phase, "exit")
+        self.assertEqual(library.playback_context(now + 0.01)["code"], code)
+
+        library.get_targets("M4U0I0E1", now + motion.exit.duration + 0.1)
+        self.assertEqual(library.active_code, "M4U0I0E1")
+
+        self.assertEqual(
+            attention_weight_for_context(context(code, 0, phase="exit", frame_count=16)), 1.0
+        )
+        self.assertEqual(
+            attention_weight_for_context(context(code, 15, phase="exit", frame_count=16)), 0.0
+        )
 
     def test_guarded_peek_keeps_turn_away_and_scales_later_peek(self):
         controller = SpatialAttentionController()
