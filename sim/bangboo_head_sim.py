@@ -184,7 +184,7 @@ PHASE_ASCII = {
     "循环": "loop",
     "渐出": "exit",
     "固定姿态": "static",
-    "入睡过渡": "idle-to-sleep",
+    "收束至半梦半醒": "to-half-awake",
 }
 
 
@@ -803,7 +803,7 @@ def main():
                 code = decision["action_code"]
 
             if code != last_code:
-                print(f"[sim] t={sim_time:7.2f}s  动作切换 -> {code} {action_name_of(code)}")
+                print(f"[sim] 动作切换 -> {action_name_of(code)}")
                 last_code = code
 
             pose_modifier = None
@@ -849,26 +849,17 @@ def main():
         sim_time += PHYSICS_DT
         step_count += 1
 
-        # 每5秒报告一次跟踪误差（验证PD参数是否合理）
+        # 每5秒只报告当前动作名称和空间注视状态，避免终端被调试数值淹没。
         if sim_time - last_report_time >= 5.0:
             last_report_time = sim_time
-            pos = robot.data.joint_pos[0]
-            err = (joint_targets_isaac[0] - pos).abs().max().item()
             attention_debug = attention_controller.debug_state()
             print(
-                f"[sim] t={sim_time:7.2f}s  当前动作={last_code}  "
-                f"注视={attention_debug.get('mode', 'off')} "
-                f"w={attention_debug.get('weight', 0.0):.2f} "
-                f"frame={attention_debug.get('frame')} "
-                f"look=({attention_debug.get('pitch_deg', 0.0):.1f},"
-                f"{attention_debug.get('yaw_deg', 0.0):.1f})deg  "
-                f"最大跟踪误差={np.rad2deg(err):.2f}度"
+                f"[sim] 当前动作={action_name_of(last_code)}  "
+                f"注视={attention_debug.get('mode', 'off')}"
             )
 
         if args_cli.max_steps > 0 and step_count >= args_cli.max_steps:
-            pos = robot.data.joint_pos[0]
-            err = (joint_targets_isaac[0] - pos).abs().max().item()
-            print(f"[sim] 冒烟测试完成: {step_count}步  最终最大跟踪误差={np.rad2deg(err):.2f}度")
+            print(f"[sim] 仿真结束  当前动作={action_name_of(last_code)}")
             break
 
     # simulation_app.close()在headless下会挂起不返回(实测sim.stop()后依然卡死，

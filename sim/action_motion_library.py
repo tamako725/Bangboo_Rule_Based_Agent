@@ -13,9 +13,10 @@
         切入 -> 播一遍渐入 -> 无缝进入循环（资产的段边界帧是连续的）
         循环 -> 在loop段内部裁切出首尾闭合周期播放，避免回绕跳变
         连贯动画 -> 播完整段后自动贝塞尔切回待机；同一个外部动作码保持不变时不会重复触发
-        待机 -> 睡觉 使用5s入睡过渡：待机loop幅度逐步收小，同时用贝塞尔权重叠加睡觉渐入
         切出 -> 先播完渐出，再混合到下一个动作（这段等待里如果决策又变了，
                以最新的目标为准）
+        任意动作 -> 半梦半醒 使用5s贝塞尔收束：从切换瞬间的当前轨迹连续采样，
+               逐步收小旧动作幅度，同时叠加半梦半醒渐入。
         SAFETY_OVERRIDE/COMMAND_STOP 是打断语义，跳过渐出立即切换(0.15s快速混合)
     所有BVH段的相对旋转都以"待机渐入第0帧"为全局静止基准（循环/渐出段的
     第0帧在动作中段，不能各用各的，见bvh_motion.load_reference）。
@@ -52,9 +53,9 @@ LOOP_ENTRY_BLEND_SECONDS = 0.15
 BLEND_BEZIER_P1 = 0.0
 BLEND_BEZIER_P2 = 1.0
 SLEEP_CODE = "M4U0I0E0"
-IDLE_TO_SLEEP_SOURCE_CODES = ("M4U0I0E1", "M4U0I1E1")
-IDLE_TO_SLEEP_SECONDS = 5.0
-IDLE_TO_SLEEP_PHASE = "idle_to_sleep"
+HALF_AWAKE_CODE = "M4U0I1E0"
+TO_HALF_AWAKE_SECONDS = 5.0
+TO_HALF_AWAKE_PHASE = "to_half_awake"
 AUTO_IDLE_CODE = "M4U0I0E1"
 
 # 三段式动画资产目录（相对MOTION_DIR）：code -> (目录, 渐入, 循环, 渐出)
@@ -376,7 +377,7 @@ class ActionMotionLibrary:
         self._active_code = None      # 当前正在播放的动作
         self._input_code = None       # 外部原始动作码，用于识别一次性单动作是否已重新触发
         self._suppressed_single_code = None
-        self._phase = "static"        # entry / single / loop / exit / static / idle_to_sleep
+        self._phase = "static"        # entry / single / loop / exit / static / to_half_awake
         self._phase_start = 0.0
         self._transition = None
 
@@ -397,7 +398,7 @@ class ActionMotionLibrary:
         "loop": "循环",
         "exit": "渐出",
         "static": "固定姿态",
-        IDLE_TO_SLEEP_PHASE: "入睡过渡",
+        TO_HALF_AWAKE_PHASE: "收束至半梦半醒",
     }
 
     @property
@@ -441,7 +442,7 @@ class ActionMotionLibrary:
             "fps": 0.0,
         }
         motion = self._motions.get(self._active_code)
-        if motion is None or self._phase == IDLE_TO_SLEEP_PHASE:
+        if motion is None or self._phase == TO_HALF_AWAKE_PHASE:
             return context
 
         elapsed = max(float(t) - self._phase_start, 0.0)
@@ -483,66 +484,66 @@ class ActionMotionLibrary:
             return motion.exit.frames[-1]
         return motion.loop.sample(elapsed, loop=True)
 
-    def _begin_idle_to_sleep(self, t):
+    def _transition_center(self, code):
+        """返回动作幅度收束时的中心姿态。"""
+        motion = self._motions.get(code)
+        if motion is not None and not motion.is_single:
+            return motion.loop.loop_center
+        return NEUTRAL_POSE
+
+    def _begin_to_half_awake(self, t):
+        """从当前轨迹平静收束到半梦半醒，始终保持切换瞬间的姿态连续。"""
+        source_motion = self._motions.get(self._active_code)
         self._transition = {
             "from_code": self._active_code,
+            "from_pose": self._last_targets.copy(),
             "from_phase": self._phase,
             "from_elapsed": max(t - self._phase_start, 0.0),
+            "center": self._transition_center(self._active_code),
+            "source_motion": source_motion,
             "start": t,
-            "duration": IDLE_TO_SLEEP_SECONDS,
+            "duration": TO_HALF_AWAKE_SECONDS,
         }
-        self._phase = IDLE_TO_SLEEP_PHASE
-        self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
+        self._phase = TO_HALF_AWAKE_PHASE
 
-    def _cancel_idle_to_sleep(self, t, code):
-        transition = self._transition
+    def _finish_to_half_awake(self, t):
         self._transition = None
-        if code == transition["from_code"]:
-            source_elapsed = transition["from_elapsed"] + max(t - transition["start"], 0.0)
-            self._active_code = code
-            self._phase = "loop"
-            self._phase_start = t - source_elapsed
-            self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
-            return
-        if code in URGENT_CODES:
-            self._start_action(code, t)
-            return
-        self._begin_blend(t, URGENT_BLEND_SECONDS)
-        self._phase = "exit"
-        self._phase_start = t
-
-    def _finish_idle_to_sleep(self, t):
-        self._transition = None
-        self._active_code = SLEEP_CODE
+        self._active_code = HALF_AWAKE_CODE
         self._phase = "loop"
         self._phase_start = t
-        motion = self._motions[SLEEP_CODE]
+        motion = self._motions[HALF_AWAKE_CODE]
         if motion.needs_entry_loop_blend:
             self._begin_blend(t, LOOP_ENTRY_BLEND_SECONDS)
         return motion.loop.sample(0.0, loop=True)
 
-    def _idle_to_sleep_output(self, t):
+    def _to_half_awake_output(self, t):
         transition = self._transition
         dt = max(t - transition["start"], 0.0)
         duration = transition["duration"]
         if dt >= duration:
-            return self._finish_idle_to_sleep(t)
+            return self._finish_to_half_awake(t)
 
+        # 同一条三次贝塞尔曲线同时控制旧动作收束和新动作渐入。旧动作从
+        # 切换瞬间正在播放的段连续采样，而不是跳到其渐出段第0帧。
         u = dt / duration
         alpha = _bezier_blend_alpha(u)
-
-        source_code = transition["from_code"]
-        source_motion = self._motions[source_code]
-        source_elapsed = transition["from_elapsed"] + dt
-        idle_sample = self._sample_motion_elapsed(source_code, transition["from_phase"], source_elapsed)
-        idle_quiet = source_motion.loop.loop_center + (1.0 - alpha) * (
-            idle_sample - source_motion.loop.loop_center
+        source_motion = transition["source_motion"]
+        if source_motion is not None:
+            source_pose = self._sample_motion_elapsed(
+                transition["from_code"],
+                transition["from_phase"],
+                transition["from_elapsed"] + dt,
+            )
+        else:
+            source_pose = transition["from_pose"]
+        source_quiet = transition["center"] + (1.0 - alpha) * (
+            source_pose - transition["center"]
         )
-
-        sleep_motion = self._motions[SLEEP_CODE]
-        sleep_entry_t = u * sleep_motion.entry.duration
-        sleep_entry = sleep_motion.entry.sample(sleep_entry_t)
-        return (1.0 - alpha) * idle_quiet + alpha * sleep_entry
+        half_awake_motion = self._motions[HALF_AWAKE_CODE]
+        half_awake_entry = half_awake_motion.entry.sample(
+            min(dt, half_awake_motion.entry.duration)
+        )
+        return (1.0 - alpha) * source_quiet + alpha * half_awake_entry
 
     def _start_action(self, code, t):
         blend = URGENT_BLEND_SECONDS if code in URGENT_CODES else self._blend_seconds
@@ -556,6 +557,28 @@ class ActionMotionLibrary:
         self._phase_start = t
         self._transition = None
 
+    def _begin_half_awake_to_sleep_loop(self, t):
+        """从睡觉 loop 中选择与当前头部 pitch 最接近的帧直接切入。"""
+        sleep_motion = self._motions[SLEEP_CODE]
+        sleep_loop = sleep_motion.loop
+        current_pitch = self._last_targets[0]
+        start = sleep_loop.loop_crop_start
+        end = sleep_loop.loop_crop_end
+        candidates = sleep_loop.frames[start:end]
+        if len(candidates) == 0:
+            candidates = sleep_loop.frames[start:start + 1]
+        frame_offset = int(np.argmin(np.abs(candidates[:, 0] - current_pitch)))
+        matched_frame = start + frame_offset
+
+        # loop.sample() 的 t=0 从 loop_crop_start 开始；反推 phase_start，
+        # 使本次调用从匹配帧开始，而不是重播睡觉渐入。
+        elapsed = (matched_frame - start) / sleep_loop.fps
+        self._begin_blend(t, self._blend_seconds)
+        self._active_code = SLEEP_CODE
+        self._phase = "loop"
+        self._phase_start = t - elapsed
+        self._transition = None
+
     def _finish_single_and_return_idle(self, t):
         self._suppressed_single_code = self._active_code
         self._target_code = AUTO_IDLE_CODE
@@ -564,23 +587,40 @@ class ActionMotionLibrary:
 
     def _on_new_target(self, t):
         code = self._target_code
-        if self._phase == IDLE_TO_SLEEP_PHASE:
-            if code == SLEEP_CODE:
+        if self._phase == TO_HALF_AWAKE_PHASE:
+            if code == HALF_AWAKE_CODE:
                 return
-            self._cancel_idle_to_sleep(t, code)
+            if code == SLEEP_CODE:
+                self._begin_half_awake_to_sleep_loop(t)
+                return
+            if code == AUTO_IDLE_CODE:
+                # 半梦半醒已经开始时，待机不能直接打断它。丢弃尚未完成的
+                # 收束混合，改为完整播放半梦半醒渐出；渐出结束后再进待机。
+                self._transition = None
+                self._active_code = HALF_AWAKE_CODE
+                self._begin_blend(t, URGENT_BLEND_SECONDS)
+                self._phase = "exit"
+                self._phase_start = t
+                return
+            self._start_action(code, t)
             return
         if code == self._active_code:
             if self._phase == "exit":
                 # 渐出到一半决策又变回来了：取消渐出，重新渐入
                 self._start_action(code, t)
             return
+        if code == HALF_AWAKE_CODE:
+            self._begin_to_half_awake(t)
+            return
         if self._phase == "exit":
             return  # 已在渐出，播完后会切到最新的_target_code
+        if self._active_code == HALF_AWAKE_CODE and code == SLEEP_CODE:
+            # 半梦半醒收尾不播自身渐出，也不重播睡觉渐入；从睡觉循环里
+            # 选择当前头部 pitch 最接近的帧切入。
+            self._begin_half_awake_to_sleep_loop(t)
+            return
         motion = self._motions.get(self._active_code)
         if motion is not None and code not in URGENT_CODES and motion.has_exit:
-            if self._active_code in IDLE_TO_SLEEP_SOURCE_CODES and code == SLEEP_CODE:
-                self._begin_idle_to_sleep(t)
-                return
             # 当前动作有渐出段：先播完渐出再切换。
             # 渐出从头播，而循环可能停在任意相位，接缝用短混合抹平
             self._begin_blend(t, URGENT_BLEND_SECONDS)
@@ -594,8 +634,8 @@ class ActionMotionLibrary:
             pose = self._pose_table.get(self._active_code)
             return pose if pose is not None else NEUTRAL_POSE.copy()
 
-        if self._phase == IDLE_TO_SLEEP_PHASE:
-            return self._idle_to_sleep_output(t)
+        if self._phase == TO_HALF_AWAKE_PHASE:
+            return self._to_half_awake_output(t)
 
         motion = self._motions[self._active_code]
         dt = t - self._phase_start
@@ -760,32 +800,34 @@ if __name__ == "__main__":
         print(f"{single_code} 单动作自动回待机: max_step={max_single_return_step:.3f}度/步")
         assert max_single_return_step <= anim_baseline + 1.0, f"{single_code} 自动回待机存在目标跳变"
 
-    # 待机->睡觉：不走普通exit，使用5s入睡过渡。待机loop幅度收小，同时叠加睡觉entry。
-    lib_sleep = ActionMotionLibrary()
+    # 待机->半梦半醒：5秒内从当前待机loop连续收束，同时叠加半梦半醒渐入。
+    lib_half_awake = ActionMotionLibrary()
     t, prev = 0.0, None
-    seen_sleep_transition = False
-    sleep_loop_at = None
-    max_sleep_transition_step = 0.0
+    seen_half_awake_transition = False
+    half_awake_loop_at = None
+    max_half_awake_transition_step = 0.0
     while t < 12.0:
-        code = "M4U0I0E1" if t < 4.0 else SLEEP_CODE
-        tg = lib_sleep.get_targets(code, t)
-        if lib_sleep.phase == IDLE_TO_SLEEP_PHASE:
-            seen_sleep_transition = True
-        if (t >= 4.0 and lib_sleep.active_code == SLEEP_CODE
-                and lib_sleep.phase == "loop" and sleep_loop_at is None):
-            sleep_loop_at = t
+        code = "M4U0I0E1" if t < 4.0 else HALF_AWAKE_CODE
+        tg = lib_half_awake.get_targets(code, t)
+        if lib_half_awake.phase == TO_HALF_AWAKE_PHASE:
+            seen_half_awake_transition = True
+        if (t >= 4.0 and lib_half_awake.active_code == HALF_AWAKE_CODE
+                and lib_half_awake.phase == "loop" and half_awake_loop_at is None):
+            half_awake_loop_at = t
         if prev is not None and t >= 4.0:
-            max_sleep_transition_step = max(max_sleep_transition_step, np.rad2deg(np.abs(tg - prev).max()))
+            max_half_awake_transition_step = max(
+                max_half_awake_transition_step, np.rad2deg(np.abs(tg - prev).max())
+            )
         prev = tg.copy()
         t += dt
-    print(f"待机->睡觉入睡过渡: seen={seen_sleep_transition}, "
-          f"sleep_loop_at={sleep_loop_at:.2f}s, "
-          f"max_step={max_sleep_transition_step:.3f}度/步")
-    assert seen_sleep_transition, "待机->睡觉没有走入睡过渡"
-    assert sleep_loop_at is not None and 8.95 <= sleep_loop_at <= 9.10, "入睡过渡时长不是约5s"
-    assert max_sleep_transition_step <= anim_baseline + 1.0, "入睡过渡存在目标跳变"
+    print(f"待机->半梦半醒收束: seen={seen_half_awake_transition}, "
+          f"loop_at={half_awake_loop_at:.2f}s, "
+          f"max_step={max_half_awake_transition_step:.3f}度/步")
+    assert seen_half_awake_transition, "待机->半梦半醒没有走收束过渡"
+    assert 8.95 <= half_awake_loop_at <= 9.10, "半梦半醒收束时长不是约5s"
+    assert max_half_awake_transition_step <= anim_baseline + 1.0, "待机->半梦半醒存在目标跳变"
 
-    # 睡觉保持：持续输入睡觉动作码时，只允许一次入睡过渡，然后长期停在睡觉loop。
+    # 睡觉保持：持续输入睡觉动作码时，只允许一次渐入，然后长期停在睡觉loop。
     # 不能自动回到entry或exit；exit只能由外部目标动作变化触发。
     lib_sleep_hold = ActionMotionLibrary()
     t = 0.0

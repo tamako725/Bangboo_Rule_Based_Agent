@@ -70,9 +70,32 @@ ENGINE_TRIGGERS = [
     ("f", "空场", "idle"),
 ]
 
+# 决策引擎定义的全部 M/E/U/I 动作码。动作库中没有专属 BVH 的组合也要显示，
+# 这类动作由 action_motion_library 按语义姿态生成。
+ALL_ACTION_CODES = sorted(code for code in ACTION_NAMES if code.startswith("M"))
+
 
 def action_name(code):
     return ACTION_NAMES.get(code) or SPECIAL_NAMES.get(code, code)
+
+
+ALL_ACTION_PRESETS = [(code, code, action_name(code)) for code in ALL_ACTION_CODES]
+
+# 32 个动作全部可用单键触发。常用动作沿用原来的数字/字母键，剩余动作从
+# 未占用字母和分号中顺序分配；q/h/x/z/0 保留给退出、帮助、特殊通道和复位。
+_PREFERRED_ACTION_KEYS = {
+    "M4U0I0E1": "1", "M4U0I0E0": "2", "M2U0I1E1": "3",
+    "M2U1I0E1": "4", "M2U1I1E0": "5", "M1U0I1E1": "6",
+    "M2U0I0E0": "7", "M2U0I0E1": "8", "M2U0I1E0": "9",
+    "M3U0I1E1": "d",
+}
+_ACTION_KEY_POOL = list("abcdefghijklmnopqrstuvwxyz") + [";"]
+_ACTION_KEY_POOL = [key for key in _ACTION_KEY_POOL if key not in {"q", "h", "x", "z", "d"}]
+ACTION_KEYS = dict(_PREFERRED_ACTION_KEYS)
+for _code in ALL_ACTION_CODES:
+    if _code not in ACTION_KEYS:
+        ACTION_KEYS[_code] = _ACTION_KEY_POOL.pop(0)
+ACTION_CODES_BY_KEY = {key: code for code, key in ACTION_KEYS.items()}
 
 
 def _empty_states():
@@ -207,8 +230,6 @@ class DirectScreen:
     ROW_CURRENT = 5
     ROW_LAST = 6
     ROW_ANIM_START = 9
-    ROW_M_START = 15
-    ROW_SPECIAL_START = 20
 
     def __init__(self, animated_set):
         self._animated_set = animated_set
@@ -224,20 +245,23 @@ class DirectScreen:
             "",  # row 5 current -> filled by update
             "",  # row 6 last op
             "-" * 56,
-            "【有 BVH 动画】",
+            "【动作状态】[有动画]：已接入 BVH；[固定姿态]：语义姿态生成",
         ]
         for i, text in enumerate(lines, start=1):
             TerminalUI.write_at(i, text)
-        row = self.ROW_ANIM_START
-        for key, code, label in ANIMATED_PRESETS:
-            TerminalUI.write_at(row, f"  {key}   {code}  {label}")
-            row += 1
-        TerminalUI.write_at(row, "【M 通道典型】")
-        row += 1
-        self._row_m = row
-        for key, code, label in M_PRESETS:
-            TerminalUI.write_at(row, f"  {key}   {code}  {label}")
-            row += 1
+        self._row_all = self.ROW_ANIM_START + 1
+        TerminalUI.write_at(
+            self.ROW_ANIM_START,
+            "【全部动作清单】（* 当前；[有动画] 已接入 BVH；[固定姿态] 语义姿态）",
+        )
+        for index, (_, code, label) in enumerate(ALL_ACTION_PRESETS):
+            key = ACTION_KEYS[code]
+            animation_status = "[有动画]" if code in self._animated_set else "[固定姿态]"
+            TerminalUI.write_at(
+                self._row_all + index,
+                f"  {key:>2}  {code}  {label:<12} {animation_status}",
+            )
+        row = self._row_all + len(ALL_ACTION_PRESETS)
         TerminalUI.write_at(row, "【特殊通道】")
         row += 1
         self._row_special = row
@@ -246,7 +270,7 @@ class DirectScreen:
             row += 1
         TerminalUI.write_at(row, "【自定义 EUI】（在当前码上微调，立即生效）")
         row += 1
-        TerminalUI.write_at(row, "  ←/→  M通道减/增(1~4)    e  切换E位    u  切换U位    i  切换I位")
+        TerminalUI.write_at(row, "  ←/→  M通道减/增(1~4)    E  切换E位    U  切换U位    I  切换I位")
         row += 1
         TerminalUI.write_at(row, "  0    重置为 M4U0I0E1 待机")
         row += 1
@@ -260,16 +284,14 @@ class DirectScreen:
         TerminalUI.write_at(self.ROW_CURRENT, f"当前动作: {current_code}  {name}{anim_tag}")
         TerminalUI.write_at(self.ROW_LAST, f"上次操作: {last_msg}")
 
-        row = self.ROW_ANIM_START
-        for key, code, label in ANIMATED_PRESETS:
+        for index, (_, code, label) in enumerate(ALL_ACTION_PRESETS):
+            key = ACTION_KEYS[code]
             mark = "*" if code == current_code else " "
-            TerminalUI.write_at(row, f"  {key} {mark} {code}  {label}")
-            row += 1
-        row = self._row_m
-        for key, code, label in M_PRESETS:
-            mark = "*" if code == current_code else " "
-            TerminalUI.write_at(row, f"  {key} {mark} {code}  {label}")
-            row += 1
+            animation_status = "[有动画]" if code in self._animated_set else "[固定姿态]"
+            TerminalUI.write_at(
+                self._row_all + index,
+                f"  {key:>2} {mark} {code}  {label:<12} {animation_status}",
+            )
         row = self._row_special
         for key, code, label in SPECIAL_PRESETS:
             mark = "*" if code == current_code else " "
@@ -354,10 +376,9 @@ def run_direct():
     animated_set = set(MOTION_GROUPS.keys()) | set(SINGLE_MOTIONS.keys()) | set(MOTION_ALIASES.keys())
     current = "M4U0I0E1"
     last_msg = _emit_direct(current, "初始 → ")
-    key_map = {}
-    for items in (ANIMATED_PRESETS, M_PRESETS, SPECIAL_PRESETS):
-        for key, code, label in items:
-            key_map[key] = (code, label)
+    key_map = {key: (code, action_name(code)) for code, key in ACTION_KEYS.items()}
+    for key, code, label in SPECIAL_PRESETS:
+        key_map[key] = (code, label)
 
     with TerminalUI() as ui:
         screen = DirectScreen(animated_set)
@@ -391,15 +412,15 @@ def run_direct():
                 current = _shift_m(current, +1)
                 last_msg = _emit_direct(current, "M+ → ")
                 screen.update(current, last_msg)
-            elif key in ("e", "E") and current.startswith("M"):
+            elif key == "E" and current.startswith("M"):
                 current = _toggle_bit(current, "E")
                 last_msg = _emit_direct(current, "E切换 → ")
                 screen.update(current, last_msg)
-            elif key in ("u", "U") and current.startswith("M"):
+            elif key == "U" and current.startswith("M"):
                 current = _toggle_bit(current, "U")
                 last_msg = _emit_direct(current, "U切换 → ")
                 screen.update(current, last_msg)
-            elif key in ("i", "I") and current.startswith("M"):
+            elif key == "I" and current.startswith("M"):
                 current = _toggle_bit(current, "I")
                 last_msg = _emit_direct(current, "I切换 → ")
                 screen.update(current, last_msg)

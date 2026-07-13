@@ -23,7 +23,7 @@
   三段式动作按"渐入→循环→渐出"相位状态机播放：
   切入播渐入后无缝进循环；首尾不闭合的循环段自动裁切出闭合周期播放，避免回绕抖动；
   连贯动画播完整段后自动贝塞尔切回待机；同一个外部动作码保持不变时不会重复触发；
-  待机/安静陪伴切到睡觉时使用 5s 入睡过渡，待机 loop 幅度逐渐收小，同时贝塞尔叠加睡觉渐入；
+  任意动作切到半梦半醒时使用 5s 收束过渡，从当前轨迹连续衰减并叠加半梦半醒渐入；
   切出先播完渐出再过渡到下一个动作（渐出期间决策再变以最新为准）；
   SAFETY_OVERRIDE/COMMAND_STOP 跳过渐出立即打断。
   其余 19 种母型 + 2 个特殊通道按 M/E/U/I 语义生成固定姿态（`POSE_OVERRIDES` 可精调），
@@ -159,7 +159,7 @@ python sim/replay_decision_driver.py --loop    # 循环播放
 
 ```bash
 python sim/replay_decision_driver.py --list-stories
-python sim/replay_decision_driver.py --story wake-peaceful
+python sim/replay_decision_driver.py --story 轻声唤醒
 
 # 交互模式：启动后直接按1-7选择剧本，不需要回车
 python sim/replay_decision_driver.py --interactive
@@ -170,16 +170,17 @@ python sim/replay_decision_driver.py --interactive --speed 0.6
 
 | 剧本名 | 场景 |
 | --- | --- |
-| `wake-natural` | 自然醒来 |
-| `wake-peaceful` | 轻声呼叫或缓慢靠近 |
-| `wake-touch` | 轻柔触摸唤醒 |
-| `wake-startle-noise` | 巨响惊醒并确认安全 |
-| `wake-startle-approach` | 用户突然贴近 |
-| `wake-physical` | 抱起后进一步晃动 |
-| `wake-safety` | 安全强制唤醒和恢复 |
+| `自然苏醒` | 自然醒来 |
+| `轻声唤醒` | 轻声呼叫或缓慢靠近 |
+| `摸摸唤醒` | 轻柔触摸唤醒 |
+| `巨响惊醒` | 巨响惊醒并确认安全 |
+| `突然靠近` | 用户突然贴近 |
+| `抱起晃动` | 抱起后进一步晃动 |
+| `安全自护` | 安全强制唤醒和恢复 |
 
-`wake-positive` 保留为 `wake-peaceful` 的兼容别名。命名剧本播放一次后退出驱动，
-仿真保持最后一个动作；命名剧本不接受 `--loop`，避免结尾直接跳回睡觉。
+旧英文名（含 `wake-positive`）保留为对应中文剧本的兼容别名。每条剧本都会以
+“待机 → 半梦半醒 → 睡觉”收尾；半梦半醒会直接切入睡觉的渐入动画，不播放自身渐出。
+命名剧本播放一次后退出驱动，仿真保持睡觉动作；命名剧本不接受 `--loop`。
 
 交互模式按键：`1`~`7` 分别调用上表七条剧本；播放期间可以直接按另一个数字切换；
 `0` 中止并回到待机，`r` 重播上次剧本，`h` 重绘帮助，`q` 退出并保留当前动作。

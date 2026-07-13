@@ -16,7 +16,7 @@
         python sim/replay_decision_driver.py --codes M4U0I0E1,M2U1I1E1,M3U0I1E1 --hold 4
 
     3. 命名互动剧本：按设计好的阶段、时长和调试说明回放，用于仿真验收。
-        python sim/replay_decision_driver.py --story wake-peaceful
+        python sim/replay_decision_driver.py --story 轻声唤醒
 
     4. 交互式剧本：用单键启动、切换或停止七条唤醒剧本，不需要按回车。
         python sim/replay_decision_driver.py --interactive
@@ -41,14 +41,23 @@ from sim.decision_command_io import DecisionReader, write_decision, DECISION_STA
 TICK_SECONDS = 0.1  # 决策引擎更新周期，和实机~30Hz量级一致即可
 INTER_STORY_IDLE_SECONDS = 5.0
 
+# 每条剧本结束后统一回落：先给观众一个明确的待机落点，再安静到半梦半醒，
+# 最后进入睡觉。半梦半醒 -> 睡觉的动画切换由动作库直接播放睡觉渐入，
+# 不播放半梦半醒的渐出段。
+STORY_CLOSING_STAGES = [
+    ("M4U0I0E1", 8.0, "return to idle", "回到待机"),
+    ("M4U0I1E0", 8.0, "settle half awake", "渐入半梦半醒"),
+    ("M4U0I0E0", 8.0, "sleep entry", "渐入睡觉"),
+]
+
 
 STORIES = {
-    "wake-natural": [
+    "自然苏醒": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("M4U0I1E0", 8.0, "half awake", "半梦半醒"),
         ("M4U0I0E1", 8.0, "idle", "待机"),
     ],
-    "wake-peaceful": [
+    "轻声唤醒": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("M4U0I1E0", 8.0, "half awake", "半梦半醒"),
         ("M1U0I1E0", 4.0, "gentle search", "温和找人"),
@@ -56,34 +65,34 @@ STORIES = {
         ("M2U0I1E0", 10.4, "gentle response", "温柔回应"),
         ("M2U0I1E1", 8.0, "positive response", "积极回应"),
     ],
-    "wake-touch": [
+    "摸摸唤醒": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("M3U0I0E0", 4.0, "accept touch", "接受触碰"),
         ("M3U0I0E1", 4.0, "touch confirmation", "被碰确认"),
         ("M3U0I1E0", 4.0, "petting melt", "抚摸融化"),
         ("M3U0I1E1", 8.0, "enjoy interaction", "享受互动"),
     ],
-    "wake-startle-noise": [
+    "巨响惊醒": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("M1U1I0E0", 4.0, "cautious environment check", "谨慎环境确认"),
         ("M1U1I0E1", 4.0, "tense source check", "紧张确认来源"),
         ("M4U1I0E1", 4.0, "uneasy idle", "不安待机"),
         ("M4U0I0E1", 8.0, "idle", "待机"),
     ],
-    "wake-startle-approach": [
+    "突然靠近": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("M1U1I0E0", 4.0, "cautious environment check", "谨慎环境确认"),
         ("M1U1I1E0", 4.0, "shy peek", "害羞偷看"),
         ("M2U1I1E0", 8.0, "cautious response", "谨慎但想回应"),
     ],
-    "wake-physical": [
+    "抱起晃动": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("M3U0I0E0", 4.0, "accept body interaction", "接受身体互动"),
         ("M3U1I1E0", 4.0, "shy acceptance", "害羞接受"),
         ("M3U1I0E0", 4.0, "uncomfortable shrink", "不舒服收缩"),
         ("M3U1I0E1", 6.0, "brief avoidance", "短促回避"),
     ],
-    "wake-safety": [
+    "安全自护": [
         ("M4U0I0E0", 10.0, "sleep", "睡觉"),
         ("SAFETY_OVERRIDE", 1.5, "safety override", "安全保护"),
         ("M1U1I0E0", 4.0, "cautious environment check", "谨慎环境确认"),
@@ -92,28 +101,40 @@ STORIES = {
     ],
 }
 
+# 命名剧本与交互式剧本共用相同收尾，避免某条路径结束后停在高兴奋动作。
+for _story_stages in STORIES.values():
+    _story_stages.extend(STORY_CLOSING_STAGES)
+
 STORY_DESCRIPTIONS = {
-    "wake-natural": "自然醒来：睡觉 -> 半梦半醒 -> 待机",
-    "wake-peaceful": "平和唤醒：轻声呼叫/缓慢靠近 -> 温柔回应 -> 积极回应",
-    "wake-touch": "轻柔触摸唤醒：接受触碰 -> 被碰确认 -> 享受互动",
-    "wake-startle-noise": "巨响惊醒：谨慎确认 -> 紧张确认 -> 恢复待机",
-    "wake-startle-approach": "突然贴近：谨慎确认 -> 害羞偷看 -> 谨慎回应",
-    "wake-physical": "抱起/晃动：接受身体互动 -> 不舒服收缩 -> 回避",
-    "wake-safety": "安全强制唤醒：安全保护 -> 谨慎确认 -> 恢复待机",
+    "自然苏醒": "自然醒来；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "轻声唤醒": "轻声呼叫/缓慢靠近；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "摸摸唤醒": "轻柔触摸唤醒；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "巨响惊醒": "巨响后确认安全；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "突然靠近": "用户突然贴近；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "抱起晃动": "抱起/晃动后的自护；收尾：待机 -> 半梦半醒 -> 睡觉",
+    "安全自护": "安全强制唤醒和恢复；收尾：待机 -> 半梦半醒 -> 睡觉",
 }
 
 STORY_ALIASES = {
-    "wake-positive": "wake-peaceful",
+    # 旧命令保留为兼容别名，新的剧本名直接说明触发场景。
+    "wake-natural": "自然苏醒",
+    "wake-peaceful": "轻声唤醒",
+    "wake-positive": "轻声唤醒",
+    "wake-touch": "摸摸唤醒",
+    "wake-startle-noise": "巨响惊醒",
+    "wake-startle-approach": "突然靠近",
+    "wake-physical": "抱起晃动",
+    "wake-safety": "安全自护",
 }
 
 STORY_KEY_BINDINGS = {
-    "1": "wake-natural",
-    "2": "wake-peaceful",
-    "3": "wake-touch",
-    "4": "wake-startle-noise",
-    "5": "wake-startle-approach",
-    "6": "wake-physical",
-    "7": "wake-safety",
+    "1": "自然苏醒",
+    "2": "轻声唤醒",
+    "3": "摸摸唤醒",
+    "4": "巨响惊醒",
+    "5": "突然靠近",
+    "6": "抱起晃动",
+    "7": "安全自护",
 }
 
 
@@ -208,6 +229,8 @@ def _seg_command_stop(v, a, t, p, s, e, first_tick=False):
         e["command_stop_just_detected"] = True
 
 
+SCENARIO_NAME = "来访互动全流程"
+
 SCENARIO = [
     (0.0,  "空场待机(应停在M4)", _seg_idle),
     (6.0,  "有人靠近(应切M1环境探索)", _seg_person_approach),
@@ -216,14 +239,14 @@ SCENARIO = [
     (30.0, "摸头连拍(应切M3接触反馈)", _seg_head_pat),
     (38.0, "跌落!(应立即SAFETY_OVERRIDE)", _seg_fall),
     (44.0, "语音喊停(应切COMMAND_STOP)", _seg_command_stop),
-    (50.0, "恢复空场(应回落到M4)", _seg_idle),
-    (60.0, None, None),  # 结束哨兵
+    (50.0, "恢复空场并回到待机", _seg_idle),
+    (60.0, None, None),  # 决策链路结束；随后播放统一收尾
 ]
 
 
 def run_scenario(loop, speed):
     engine = RuleBasedDecisionEngine()
-    print(f"[回放] 剧本模式，命令文件: {os.path.abspath(DECISION_STATE_PATH)}  速度x{speed}")
+    print(f"[回放] 剧本模式：{SCENARIO_NAME}，命令文件: {os.path.abspath(DECISION_STATE_PATH)}  速度x{speed}")
     while True:
         start = time.time()
         seg_idx = 0
@@ -254,6 +277,8 @@ def run_scenario(loop, speed):
                                      physical_state=p, events=e, now=time.time())
             write_decision(decision)
             time.sleep(TICK_SECONDS / speed)
+
+        _play_closing_stages(SCENARIO_NAME, speed)
 
         if not loop:
             break
@@ -311,6 +336,25 @@ def _decision_for_story_stage(
             "events": "scripted interaction stage",
         },
     }
+
+
+def _play_closing_stages(story_name, speed):
+    """直接下发统一收尾动作，保证各剧本最终在稳定睡觉状态结束。"""
+    stage_count = len(STORY_CLOSING_STAGES)
+    print(f"[回放] {story_name}：开始收尾（待机 -> 半梦半醒 -> 睡觉）")
+    for stage_index, (code, hold, label_ascii, label_cn) in enumerate(
+            STORY_CLOSING_STAGES, start=1):
+        decision = _decision_for_story_stage(
+            story_name, code, stage_index, stage_count, label_ascii, label_cn, hold
+        )
+        print(
+            f"[回放] 收尾 {stage_index}/{stage_count}: "
+            f"{code} {decision['action_name']}，保持{hold / speed:.1f}s"
+        )
+        deadline = time.monotonic() + hold / speed
+        while time.monotonic() < deadline:
+            write_decision(decision)
+            time.sleep(TICK_SECONDS / speed)
 
 
 def run_story(story_name, speed):
@@ -513,7 +557,7 @@ def main():
     parser.add_argument("--hold", type=float, default=5.0, help="手动模式每个动作保持秒数")
     story_choices = sorted(set(STORIES) | set(STORY_ALIASES))
     mode.add_argument("--story", choices=story_choices, default=None,
-                      help="命名互动剧本，如 wake-peaceful")
+                      help="命名互动剧本，如 轻声唤醒")
     mode.add_argument("--interactive", action="store_true",
                       help="用1-7单键交互调用七条唤醒剧本")
     mode.add_argument("--list-stories", action="store_true", help="列出全部唤醒剧本")
