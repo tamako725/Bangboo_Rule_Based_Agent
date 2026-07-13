@@ -494,7 +494,7 @@ class IsaacKeyboardFaceTargetBridge:
 # ---------- 执行器配置（跟踪偏软/偏硬改这里） ----------
 # 注意阻尼不能给大：受惊抗议等快动作峰值角速度~11rad/s，阻尼产生的反向力矩
 # 会吃掉effort上限(实测阻尼2.0时跟踪误差18度)，高速动画需要低阻尼+较高刚度
-NECK_STIFFNESS = 80.0
+NECK_STIFFNESS = 8.0
 NECK_DAMPING = 0.8
 NECK_EFFORT_LIMIT = 1.5     # 德晟串口舵机量级(约11kg·cm≈1.1N·m)，URDF里的0.8偏保守
 EAR_STIFFNESS = 15.0

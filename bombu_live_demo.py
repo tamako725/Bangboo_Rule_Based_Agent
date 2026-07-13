@@ -66,9 +66,13 @@ imu_touch_process_worker.py)，靠本地JSON文件交换数据。
 
 import json
 import os
+import pickle
+import queue
 import select
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 try:
@@ -210,6 +214,94 @@ class DLineStateReader:
         self._last_safety_state = safety_state
         self._last_physical_state = physical_state
         return dict(touch_state), dict(safety_state), dict(physical_state)
+
+
+class YoloInferenceWorker:
+    """Run PyTorch inference outside the MediaPipe process.
+
+    The queues intentionally hold only one item.  This keeps the live loop
+    responsive when YOLO is slower than the camera and always uses the newest
+    available detection result.
+    """
+
+    def __init__(self, model_name, confidence):
+        worker_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yolo_process_worker.py")
+        self._process = subprocess.Popen(
+            [sys.executable, worker_path, model_name, str(confidence)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            start_new_session=True,
+        )
+        self._requests = queue.Queue(maxsize=1)
+        self._latest_persons = []
+        self._io_error = None
+        self._io_thread = threading.Thread(target=self._run_io, name="bombu-yolo-io", daemon=True)
+        self._io_thread.start()
+
+    def submit(self, frame):
+        if self._io_error is not None:
+            raise RuntimeError(f"YOLO worker failed: {self._io_error}")
+        if self._process.poll() is not None:
+            raise RuntimeError(f"YOLO worker exited with code {self._process.returncode}")
+        try:
+            self._requests.put_nowait(frame.copy())
+        except queue.Full:
+            pass
+
+    def latest_persons(self):
+        return self._latest_persons
+
+    def _run_io(self):
+        try:
+            while True:
+                frame = self._requests.get()
+                if frame is None:
+                    return
+                payload = pickle.dumps(frame, protocol=pickle.HIGHEST_PROTOCOL)
+                self._process.stdin.write(struct.pack("!I", len(payload)))
+                self._process.stdin.write(payload)
+                self._process.stdin.flush()
+                header = self._read_exact(self._process.stdout, 4)
+                if header is None:
+                    raise RuntimeError("worker closed its response pipe")
+                (size,) = struct.unpack("!I", header)
+                response = self._read_exact(self._process.stdout, size)
+                if response is None:
+                    raise RuntimeError("worker response ended early")
+                self._latest_persons = pickle.loads(response)
+        except (BrokenPipeError, EOFError, OSError, pickle.PickleError, RuntimeError) as exc:
+            self._io_error = exc
+
+    @staticmethod
+    def _read_exact(stream, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = stream.read(size - len(data))
+            if not chunk:
+                return None
+            data.extend(chunk)
+        return bytes(data)
+
+    def close(self):
+        if self._process is None:
+            return
+        try:
+            self._requests.put_nowait(None)
+        except queue.Full:
+            pass
+        self._io_thread.join(timeout=3.0)
+        if self._process.poll() is None:
+            try:
+                self._process.stdin.close()
+            except OSError:
+                pass
+            try:
+                self._process.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                self._process.terminate()
+        if self._process.poll() is None:
+            self._process.terminate()
+        self._process = None
 
 
 class TerminalKeyReader:
@@ -429,7 +521,7 @@ def main():
     lb.ensure_face_landmarker_model()
     lb.ensure_pose_landmarker_model()
 
-    model = lb.YOLO(lb.MODEL_NAME)
+    yolo_worker = YoloInferenceWorker(lb.MODEL_NAME, lb.CONF_THRESHOLD)
 
     face_base_options = lb.mp_tasks.BaseOptions(
         model_asset_path=lb.FACE_LANDMARKER_MODEL_PATH,
@@ -465,6 +557,7 @@ def main():
         for proc in (audio_process, dline_process):
             if proc is not None:
                 proc.terminate()
+        yolo_worker.close()
         return
 
     tracker = lb.PrimaryUserTracker()
@@ -495,13 +588,13 @@ def main():
     try:
         key_reader_context = TerminalKeyReader() if TERMINAL_KEYS_ENABLED else None
         if key_reader_context is None:
-            _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+            _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detector,
                       gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
                       decision_engine, audio_reader, dline_reader, start_time, display_enabled,
                       None)
         else:
             with key_reader_context as terminal_key_reader:
-                _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+                _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detector,
                           gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
                           decision_engine, audio_reader, dline_reader, start_time, display_enabled,
                           terminal_key_reader)
@@ -524,13 +617,14 @@ def main():
             if os.path.exists(path):
                 os.remove(path)
         cap.release()
+        yolo_worker.close()
         if display_enabled:
             cv2.destroyAllWindows()
         face_landmarker.close()
         pose_landmarker.close()
 
 
-def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detector,
               gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
               decision_engine, audio_reader, dline_reader, start_time, display_enabled=True,
               terminal_key_reader=None):
@@ -560,15 +654,16 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         last_timestamp_ms = timestamp_ms
 
         # ---------- B.2: 人体检测 + 主用户选择/追踪(直接复用line_b_dev的类) ----------
-        results = model(frame, classes=[0], conf=lb.CONF_THRESHOLD, verbose=False)
-
         persons = []
-        for box in results[0].boxes:
-            x1, y1, x2, y2 = box.xyxy[0].tolist()
-            bbox = (x1, y1, x2, y2)
+        yolo_worker.submit(frame)
+        for detection in yolo_worker.latest_persons():
+            bbox = detection["bbox"]
             area_ratio = lb.compute_area_ratio(bbox, frame_width, frame_height)
-            detection_conf = float(box.conf[0].item())
-            persons.append({"bbox": bbox, "area_ratio": area_ratio, "conf": detection_conf})
+            persons.append({
+                "bbox": bbox,
+                "area_ratio": area_ratio,
+                "conf": detection["conf"],
+            })
 
         primary_user = tracker.update(persons, lb.AREA_THRESHOLD, now)
         distance_trend = tracker.get_distance_trend()
