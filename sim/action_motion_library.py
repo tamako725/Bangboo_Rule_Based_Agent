@@ -103,7 +103,7 @@ SINGLE_MOTIONS = {
 # 单段动画的有效表演帧。M1U0I1E0 的源 BVH 共251帧，但第142帧之后已经是零位
 # 静止填充；只播放0~141帧，保证其本体动作和屏幕表情帧表严格同步。
 TRIMMED_SINGLE_MOTIONS = {
-    "M1U0I1E0": ("", "邦布M1-U0-I1-E0动画.bvh", 142),  # end-exclusive
+    "M1U0I1E0": ("M1-U0-I1-E0 温和找人", "邦布M1-U0-I1-E0动画.bvh", 142),  # end-exclusive
 }
 
 # 从单一BVH运行时切出的主段和收尾段。主段保持在其末帧，只有动作切换时才播放
