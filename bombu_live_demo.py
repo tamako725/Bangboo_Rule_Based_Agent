@@ -789,8 +789,8 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
             safety_state, physical_state, events
         )
 
-        # 把决策结果写给Isaac仿真进程(sim/bangboo_head_sim.py)消费；
-        # 没有仿真进程在跑时这个写入也无害(只是一个小JSON文件被反复覆盖)
+        # 把决策结果写给浏览器查看器(sim/robot_viewer_server.py)消费；
+        # 没有查看器在跑时这个写入也无害(只是一个小JSON文件被反复覆盖)
         try:
             write_decision(decision)
         except OSError:

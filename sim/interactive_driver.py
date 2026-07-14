@@ -1,12 +1,12 @@
 """
-交互式键盘驱动：在终端里按键切换动作，写入 bombu_decision_state.json 驱动 Isaac 仿真。
+交互式键盘驱动：在终端里按键切换动作，写入 bombu_decision_state.json 驱动网页查看器。
 
-配合仿真（另开终端）：
-    python sim/bangboo_head_sim.py
+配合网页查看器（另开终端）：
+    python sim/robot_viewer_server.py
     python sim/interactive_driver.py
 
 两种模式：
-    直接模式(默认)：按键 = 指定 action_code，立即下发给仿真（绕过决策引擎，
+    直接模式(默认)：按键 = 指定 action_code，立即下发给查看器（绕过决策引擎，
         最适合观察任意两个动作之间的切换/渐出/渐入表现）。
         python sim/interactive_driver.py
 

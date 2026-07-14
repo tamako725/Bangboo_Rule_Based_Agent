@@ -1,6 +1,6 @@
 """
 回放驱动：不需要摄像头/麦克风/硬件，用预设的感知状态序列实时喂 decision_engine，
-把决策结果写进 bombu_decision_state.json，驱动Isaac仿真里的机器人。
+把决策结果写进 bombu_decision_state.json，驱动浏览器查看器里的机器人。
 
 四种模式：
     1. 剧本模式(默认)：按SCENARIO里的时间轴播放一段"用户来访"完整剧情，
@@ -15,18 +15,18 @@
        用于定点检查任意两个动作之间的切换表现。
         python sim/replay_decision_driver.py --codes M4U0I0E1,M2U1I1E1,M3U0I1E1 --hold 4
 
-    3. 命名互动剧本：按设计好的阶段、时长和调试说明回放，用于仿真验收。
+    3. 命名互动剧本：按设计好的阶段、时长和调试说明回放，用于动作验收。
         python sim/replay_decision_driver.py --story 轻声唤醒
 
     4. 交互式剧本：用单键启动、切换或停止七条唤醒剧本，不需要按回车。
         python sim/replay_decision_driver.py --interactive
 
     "现场人脸注视互动"记录了 2026-07-14 的一段实际实时联调轨迹。它除了
-    写动作码外，还会写入可选的人脸目标坐标，以便 Isaac 复现靠近和横向移动。
+    写动作码外，还会写入可选的人脸目标坐标，以便查看器复现靠近和横向移动。
         python sim/replay_decision_driver.py --story 现场人脸注视互动
 
-配合仿真端使用（另开一个终端）：
-    python sim/bangboo_head_sim.py
+配合网页查看器使用（另开一个终端）：
+    python sim/robot_viewer_server.py
 """
 
 import argparse

@@ -26,7 +26,7 @@ import re
 import numpy as np
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MOTION_DIR = os.path.join(REPO_ROOT, "Bangboo_Head-main", "assets", "motion", "动画")
+MOTION_DIR = os.path.join(REPO_ROOT, "sim", "assets", "motion")
 # 全局静止基准：待机渐入的第0帧(已验证是单位旋转，即真正的rest pose)
 REFERENCE_BVH = os.path.join(
     MOTION_DIR, "M4-U0-I0-E1 常态待机循环", "邦布M4-U0-I0-E1待机渐入状态0~5帧.bvh")

@@ -1,1008 +1,0 @@
-WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
-I0000 00:00:1783602730.240415  445103 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
-I0000 00:00:1783602730.240728  445103 cudart_stub.cc:31] Could not find cuda drivers on your machine, GPU will not be used.
-I0000 00:00:1783602730.267034  445103 cpu_feature_guard.cc:227] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
-To enable the following instructions: AVX2 AVX_VNNI AVX_VNNI_INT8 AVX_NE_CONVERT FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
-WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
-I0000 00:00:1783602730.735692  445103 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
-I0000 00:00:1783602730.736011  445103 cudart_stub.cc:31] Could not find cuda drivers on your machine, GPU will not be used.
-WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
-W0000 00:00:1783602731.950507  445294 face_landmarker_graph.cc:174] Sets FaceBlendshapesGraph acceleration to xnnpack by default.
-I0000 00:00:1783602731.984717  445294 gl_context_egl.cc:85] Successfully initialized EGL. Major : 1 Minor: 5
-I0000 00:00:1783602732.038853  445327 gl_context.cc:385] GL version: 3.2 (OpenGL ES 3.2 NVIDIA 580.159.03), renderer: NVIDIA GeForce RTX 5080/PCIe/SSE2
-INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
-W0000 00:00:1783602732.041076  445296 inference_feedback_manager.cc:114] Feedback manager requires a model with a single signature inference. Disabling support for feedback tensors.
-W0000 00:00:1783602732.053996  445298 inference_feedback_manager.cc:114] Feedback manager requires a model with a single signature inference. Disabling support for feedback tensors.
-I0000 00:00:1783602732.059840  445329 gl_context_egl.cc:85] Successfully initialized EGL. Major : 1 Minor: 5
-I0000 00:00:1783602732.090686  445355 gl_context.cc:385] GL version: 3.2 (OpenGL ES 3.2 NVIDIA 580.159.03), renderer: NVIDIA GeForce RTX 5080/PCIe/SSE2
-W0000 00:00:1783602732.124330  445334 inference_feedback_manager.cc:114] Feedback manager requires a model with a single signature inference. Disabling support for feedback tensors.
-W0000 00:00:1783602732.137615  445354 inference_feedback_manager.cc:114] Feedback manager requires a model with a single signature inference. Disabling support for feedback tensors.
-/home/mytheo/miniconda3/lib/python3.13/site-packages/torch/cuda/__init__.py:187: UserWarning: CUDA initialization: Unexpected error from cudaGetDeviceCount(). Did you run some cuda functions before calling NumCudaDevices() that might have already set an error? Error 302: Error loading CUDA libraries. GPU will not be used. (Triggered internally at /pytorch/c10/cuda/CUDAFunctions.cpp:119.)
-  return torch._C._cuda_getDeviceCount() > 0
-WARNING:root:trust_remote_code: False
-启动C线音频子进程...
-跳过D线硬件子进程(BOMBU_DISABLE_DLINE=1)，触摸可由键盘/外部状态文件提供
-无预览窗口模式(BOMBU_LIVE_HEADLESS=1)，按 Ctrl+C 退出
-C线/D线的子进程还没就绪时，对应字段会是初始占位值，就绪后才会有真实数据
-
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=6.4 I=40.0[音频进程] 状态文件路径: /home/mytheo/project/Bangboo_Rule_Based_Agent/bombu_audio_state.json
-[音频进程] 加载Silero VAD模型...
-[音频进程] 加载SenseVoice ASR模型(如果本地没缓存，会从ModelScope下载权重)...
-funasr version: 1.3.14.
-Downloading Model from https://www.modelscope.cn to directory: /home/mytheo/.cache/modelscope/hub/models/iic/SenseVoiceSmall
-[音频进程] 跳过语义意图模型(BOMBU_DISABLE_INTENT=1)，保留ASR和关键词检测
-[音频进程] 全部模型加载完成，开始监听麦克风
-
-[音频进程] 使用麦克风设备: 10
-[音频进程] 输入采样率: 48000Hz -> 处理采样率: 16000Hz
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.090', 'batch_size': '1', 'rtf': '0.053'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.14it/s]rtf_avg: 0.053: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.12it/s]                                                                                          rtf_avg: 0.053: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.11it/s]
-
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=6.1 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.7 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.6 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}    [ASR] "对。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-[音频进程] 音频流状态警告: input overflow
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.090', 'batch_size': '1', 'rtf': '0.048'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.16it/s]rtf_avg: 0.048: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.14it/s]                                                                                          rtf_avg: 0.048: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.13it/s]
-
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '不睡觉了。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '不睡觉了。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '不睡觉了。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0    [ASR] "不睡觉了。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.081', 'batch_size': '1', 'rtf': '0.056'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.35it/s]rtf_avg: 0.056: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.33it/s]                                                                                          rtf_avg: 0.056: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.32it/s]
-    [ASR] "空。"  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.68it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.130', 'batch_size': '1', 'rtf': '0.032'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.68it/s]rtf_avg: 0.032: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.68it/s]                                                                                          rtf_avg: 0.032: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.67it/s]
-    [ASR] "关任说在词那个。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.094', 'batch_size': '1', 'rtf': '0.049'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.66it/s]rtf_avg: 0.049: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.65it/s]                                                                                          rtf_avg: 0.049: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.64it/s]
-
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '空。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '空。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '空。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '空。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '关任说在词那个。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '关任说在词那个。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '关任说在词那个。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '占率投高。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E1(待机)  E=36.0 U=15.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '占率投高。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '占率投高。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}    [ASR] "占率投高。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.56it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.180', 'batch_size': '1', 'rtf': '0.027'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.56it/s]rtf_avg: 0.027: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.56it/s]                                                                                          rtf_avg: 0.027: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.55it/s]
-    [ASR] "嗯，，你办事。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.51it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.105', 'batch_size': '1', 'rtf': '0.041'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.51it/s]rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.51it/s]                                                                                          rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.48it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '占率投高。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '占率投高。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '嗯，，你办事。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '嗯，，你办事。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '嗯，，你办事。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '嗯，，你办事。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'し。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'し。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}    [ASR] "し。"  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.083', 'batch_size': '1', 'rtf': '0.053'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.09it/s]rtf_avg: 0.053: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.07it/s]                                                                                          rtf_avg: 0.053: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.06it/s]
-
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'You can see.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'You can see.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'You can see.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'You can see.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'You can see.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}    [ASR] "You can see."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.082', 'batch_size': '1', 'rtf': '0.043'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.14it/s]rtf_avg: 0.043: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.13it/s]                                                                                          rtf_avg: 0.043: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.12it/s]
-    [ASR] "快成功具。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.092', 'batch_size': '1', 'rtf': '0.040'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.84it/s]rtf_avg: 0.040: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.83it/s]                                                                                          rtf_avg: 0.040: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.82it/s]
-    [ASR] "예 화 일시죠."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.095', 'batch_size': '1', 'rtf': '0.043'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.48it/s]rtf_avg: 0.043: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.47it/s]                                                                                          rtf_avg: 0.043: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.46it/s]
-
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '快成功具。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '快成功具。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '快成功具。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '예 화 일시죠.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '예 화 일시죠.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '예 화 일시죠.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}    [ASR] "We out them I find them home."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.84it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.102', 'batch_size': '1', 'rtf': '0.038'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.84it/s]rtf_avg: 0.038: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.84it/s]                                                                                          rtf_avg: 0.038: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.82it/s]
-W0000 00:00:1783602822.487592  445352 landmark_projection_calculator.cc:78] Using NORM_RECT without IMAGE_DIMENSIONS is only supported for the square ROI. Provide IMAGE_DIMENSIONS or use PROJECTION_MATRIX.
-    [ASR] "We都话经他."  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.23it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.122', 'batch_size': '1', 'rtf': '0.033'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.23it/s]rtf_avg: 0.033: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.23it/s]                                                                                          rtf_avg: 0.033: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.21it/s]
-    [ASR] "你经到了浓力。"  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.076', 'batch_size': '1', 'rtf': '0.047'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.12it/s]rtf_avg: 0.047: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.10it/s]                                                                                          rtf_avg: 0.047: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.08it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We out them I find them home.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We out them I find them home.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We out them I find them home.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We都话经他.', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We都话经他.', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We都话经他.', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.0 I=40.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'approaching', 'distance_level': 'mid', 'confidence': 0.8879878520965576}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'We都话经他.', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.6 I=41.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'approaching', 'distance_level': 'near', 'confidence': 0.8832710385322571}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '你经到了浓力。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=7.2 I=46.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.889062225818634}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '你经到了浓力。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=8.8 I=49.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9160582423210144}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '你经到了浓力。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=9.9 I=50.8
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9035853147506714}    [ASR] "Hello bamoo."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.086', 'batch_size': '1', 'rtf': '0.062'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.66it/s]rtf_avg: 0.062: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.65it/s]                                                                                          rtf_avg: 0.062: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 11.64it/s]
-    [ASR] "Yeah you."  speech_emotion=unknown  keyword=伊艾斯  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.62it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.178', 'batch_size': '1', 'rtf': '0.026'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.62it/s]rtf_avg: 0.026: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.62it/s]                                                                                          rtf_avg: 0.026: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.62it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'Hello bamoo.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=10.8 I=52.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.7188537120819092}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'Yeah you.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=11.5 I=79.9
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8095926642417908}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'Yeah you.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=12.1 I=55.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.7438104152679443}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'Yeah you.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=12.6 I=60.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8944022059440613}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'Yeah you.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=13.0 I=56.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8692023158073425}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'Yeah you.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=13.3 I=57.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.7545312643051147}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=13.6 I=57.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.7927973866462708}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=13.8 I=62.8
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.7633575201034546}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '广快的IT什现在干嘛，有那不对劲的。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=14.0 I=60.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8399561643600464}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '广快的IT什现在干嘛，有那不对劲的。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=14.2 I=69.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9311685562133789}    [ASR] "广快的IT什现在干嘛，有那不对劲的。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.094', 'batch_size': '1', 'rtf': '0.040'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.60it/s]rtf_avg: 0.040: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.59it/s]                                                                                          rtf_avg: 0.040: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.58it/s]
-    [ASR] "ね。"  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.079', 'batch_size': '1', 'rtf': '0.046'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.58it/s]rtf_avg: 0.046: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.57it/s]                                                                                          rtf_avg: 0.046: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.55it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '广快的IT什现在干嘛，有那不对劲的。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.3 I=60.8
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'leaving', 'distance_level': 'mid', 'confidence': 0.9368036985397339}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '广快的IT什现在干嘛，有那不对劲的。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.4 I=63.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.9506528377532959}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'ね。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=14.5 I=60.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.9524854421615601}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'ね。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=14.6 I=60.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.9387798309326172}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'ね。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=14.6 I=60.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.949387788772583}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'ね。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.7 I=60.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9340539574623108}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'ね。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.8 I=60.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9361021518707275}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.8 I=60.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9292704463005066}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.8 I=60.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9364048838615417}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'job。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.9 I=60.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9287227988243103}    [ASR] "job。"  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.42it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.135', 'batch_size': '1', 'rtf': '0.029'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.42it/s]rtf_avg: 0.029: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.42it/s]                                                                                          rtf_avg: 0.029: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.41it/s]
-    [ASR] "在找人，为什么在找人找人是。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.87it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.127', 'batch_size': '1', 'rtf': '0.036'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.87it/s]rtf_avg: 0.036: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.87it/s]                                                                                          rtf_avg: 0.036: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  7.86it/s]
-
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'job。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=14.9 I=61.9
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9087908864021301}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'job。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=14.9 I=64.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9270479083061218}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'job。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=14.9 I=66.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9178978800773621}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'job。', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=14.9 I=67.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9232620000839233}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=14.9 I=68.7
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9306132197380066}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '在找人，为什么在找人找人是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.0 I=69.8
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.923903226852417}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '在找人，为什么在找人找人是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.0 I=70.7
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9340818524360657}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '在找人，为什么在找人找人是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.0 I=71.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9290976524353027}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '在找人，为什么在找人找人是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.0 I=72.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8915608525276184}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '回应中间的区别是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.0 I=72.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'too_close', 'confidence': 0.8014646768569946}    [ASR] "回应中间的区别是。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.076', 'batch_size': '1', 'rtf': '0.041'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.12it/s]rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.10it/s]                                                                                          rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.09it/s]
-    [ASR] "."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.44it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.119', 'batch_size': '1', 'rtf': '0.041'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.44it/s]rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.44it/s]                                                                                          rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.42it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '回应中间的区别是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=18.8 I=72.9
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'too_close', 'confidence': 0.8317406177520752}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '回应中间的区别是。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=22.4 I=73.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'too_close', 'confidence': 0.8265572190284729}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=25.4 I=73.6
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8942105770111084}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=25.4 I=73.8
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9116599559783936}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=23.6 I=74.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9263376593589783}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=22.2 I=83.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9176288843154907}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '哦，M2和M1的区别。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=20.9 I=73.6
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8754902482032776}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '哦，M2和M1的区别。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=20.0 I=82.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8954128623008728}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '哦，M2和M1的区别。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=20.1 I=69.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8623648285865784}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '哦，M2和M1的区别。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=19.2 I=67.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8686612844467163}    [ASR] "哦，M2和M1的区别。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.36it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.120', 'batch_size': '1', 'rtf': '0.033'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.36it/s]rtf_avg: 0.033: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.36it/s]                                                                                          rtf_avg: 0.033: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  8.34it/s]
-    [ASR] "他这个角色逻辑是不是有问题？"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.099', 'batch_size': '1', 'rtf': '0.041'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.07it/s]rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.06it/s]                                                                                          rtf_avg: 0.041: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.05it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=18.5 I=66.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8502238988876343}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=17.8 I=65.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.6737942099571228}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=17.4 I=64.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8573276400566101}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=17.0 I=63.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.890874981880188}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '他这个角色逻辑是不是有问题？', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=16.6 I=62.9
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8617274165153503}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '他这个角色逻辑是不是有问题？', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=16.4 I=62.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8480867147445679}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '他这个角色逻辑是不是有问题？', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=16.1 I=62.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8549356460571289}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'When you call m.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.9 I=62.5
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8700496554374695}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'When you call m.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.8 I=61.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8681879043579102}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'When you call m.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.7 I=61.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8748732209205627}    [ASR] "When you call m."  speech_emotion=unknown  keyword=伊艾斯  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.67it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.103', 'batch_size': '1', 'rtf': '0.039'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.67it/s]rtf_avg: 0.039: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.67it/s]                                                                                          rtf_avg: 0.039: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  9.64it/s]
-    [ASR] "看你是不是在看看。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.080', 'batch_size': '1', 'rtf': '0.056'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.45it/s]rtf_avg: 0.056: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.43it/s]                                                                                          rtf_avg: 0.056: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 12.42it/s]
-
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'When you call m.', 'speech_emotion': 'unknown', 'keyword': '伊艾斯', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.5 I=61.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8573007583618164}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.5 I=60.8
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8800466060638428}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '看你是不是在看看。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.4 I=60.7
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8844230771064758}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '看你是不是在看看。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.3 I=61.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.7883701324462891}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'M.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.3 I=63.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8370329141616821}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'M.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.2 I=60.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.834690272808075}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'M.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=15.2 I=60.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8897281885147095}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'M.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=15.2 I=60.3
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8632686138153076}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': 'M.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=15.1 I=69.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'wave', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.867073118686676}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=15.1 I=60.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8217391967773438}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}    [ASR] "M."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.32it/s]{'load_data': '0.000', 'extract_feat': '0.003', 'forward': '0.231', 'batch_size': '1', 'rtf': '0.023'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.32it/s]rtf_avg: 0.023: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.32it/s]                                                                                          rtf_avg: 0.023: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.32it/s]
-
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.1 I=60.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'reach', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.8658331632614136}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.1 I=64.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'approaching', 'distance_level': 'too_close', 'confidence': 0.5194995403289795}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.8 I=60.5
-[VisionState] {'person_present': False, 'primary_user_detected': True, 'primary_user_track_id': 'user_1', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'too_close', 'confidence': 0.5107066631317139}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=19.2 I=61.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.7437798976898193}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '这个表文应该是什么呢？应该是就是如果是M1的找云的话，他其实就是也有可能就是他他摄像头有可能看看得上。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=19.8 I=60.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.9025458097457886}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '这个表文应该是什么呢？应该是就是如果是M1的找云的话，他其实就是也有可能就是他他摄像头有可能看看得上。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=19.0 I=60.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.7411100268363953}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '这个表文应该是什么呢？应该是就是如果是M1的找云的话，他其实就是也有可能就是他他摄像头有可能看看得上。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=18.3 I=62.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9211767911911011}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '这个表文应该是什么呢？应该是就是如果是M1的找云的话，他其实就是也有可能就是他他摄像头有可能看看得上。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=17.8 I=64.4
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9247294068336487}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '这个表文应该是什么呢？应该是就是如果是M1的找云的话，他其实就是也有可能就是他他摄像头有可能看看得上。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=17.3 I=63.6
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.8878852128982544}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}    [ASR] "这个表文应该是什么呢？应该是就是如果是M1的找云的话，他其实就是也有可能就是他他摄像头有可能看看得上。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.37it/s]{'load_data': '0.000', 'extract_feat': '0.003', 'forward': '0.229', 'batch_size': '1', 'rtf': '0.023'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.37it/s]rtf_avg: 0.023: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.37it/s]                                                                                          rtf_avg: 0.023: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  4.37it/s]
-    [ASR] "你没在看摄像头，让他关注到你。对，就是他M1M2的话，就是你跟他合通打招呼，他对着你不。嗯对。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.073', 'batch_size': '1', 'rtf': '0.051'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.72it/s]rtf_avg: 0.051: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.70it/s]                                                                                          rtf_avg: 0.051: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 13.68it/s]
-
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=16.9 I=63.0
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9311820268630981}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=16.6 I=69.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9280000329017639}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M2  action=M2U0I1E0(温柔回应)  E=36.0 U=16.3 I=65.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'near', 'confidence': 0.9388844966888428}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=16.1 I=66.2
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'stable', 'distance_level': 'mid', 'confidence': 0.9412146210670471}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=15.9 I=65.1
-[VisionState] {'person_present': True, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': True, 'gesture': 'none', 'distance_trend': 'approaching', 'distance_level': 'too_close', 'confidence': 0.8529736995697021}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '你没在看摄像头，让他关注到你。对，就是他M1M2的话，就是你跟他合通打招呼，他对着你不。嗯对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M1U0I1E0(温和找人)  E=36.0 U=16.3 I=65.9
-[VisionState] {'person_present': False, 'primary_user_detected': True, 'primary_user_track_id': 'user_3', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'none', 'distance_trend': 'approaching', 'distance_level': 'too_close', 'confidence': 0.6674697399139404}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'I.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M1  action=M2U0I1E0(温柔回应)  E=36.0 U=18.8 I=67.8
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'I.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M2U0I1E0(温柔回应)  E=36.0 U=15.8 I=61.7
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'I.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M2U0I1E0(温柔回应)  E=36.0 U=13.6 I=57.3
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'I.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I1E0(半梦半醒)  E=36.0 U=11.8 I=53.7
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': 'I.', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}    [ASR] "I."  speech_emotion=unknown  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.82it/s]{'load_data': '0.000', 'extract_feat': '0.002', 'forward': '0.172', 'batch_size': '1', 'rtf': '0.028'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.82it/s]rtf_avg: 0.028: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.82it/s]                                                                                          rtf_avg: 0.028: 100%|[34m██████████[0m| 1/1 [00:00<00:00,  5.81it/s]
-
-[Decision] M=M4  action=M4U0I1E0(半梦半醒)  E=36.0 U=10.4 I=50.9
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I1E0(半梦半醒)  E=36.0 U=9.3 I=48.7
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I1E0(半梦半醒)  E=36.0 U=8.4 I=46.9
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I1E0(半梦半醒)  E=36.0 U=7.7 I=45.5
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=7.2 I=44.3
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=6.7 I=43.4
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '', 'speech_emotion': 'unknown', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M4U0I0E0(睡觉)  E=36.0 U=6.4 I=42.7
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '感觉接下来就不是得把那个就是动作执行那个拍开。对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': True, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=6.1 I=42.2
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': False, 'speech_directed_to_robot': 'unknown', 'asr_text': '感觉接下来就不是得把那个就是动作执行那个拍开。对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.9 I=41.7
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '感觉接下来就不是得把那个就是动作执行那个拍开。对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}
-[Decision] M=M4  action=M1U0I0E0(低能主动环境确认)  E=36.0 U=5.7 I=41.4
-[VisionState] {'person_present': False, 'primary_user_detected': False, 'primary_user_track_id': 'none', 'face_emotion': 'unknown', 'eye_contact': False, 'gesture': 'unknown', 'distance_trend': 'unknown', 'distance_level': 'unknown', 'confidence': 0.0}
-[AudioState]  {'speech_detected': True, 'speech_directed_to_robot': 'unknown', 'asr_text': '感觉接下来就不是得把那个就是动作执行那个拍开。对。', 'speech_emotion': 'neutral', 'keyword': 'none', 'beat_detected': False, 'semantic_intent': 'unknown', 'semantic_intent_confidence': 0.0}
-[TouchState]  {'touch_detected': False, 'touch_type': 'none', 'touch_area': 'unknown', 'duration_ms': 0}
-[PhysicalState] {'being_moved': False, 'shake_detected': False, 'body_posture': 'unknown', 'fall_detected': False, 'physical_state': 'idle'}    [ASR] "感觉接下来就不是得把那个就是动作执行那个拍开。对。"  speech_emotion=neutral  keyword=none  semantic_intent=unknown(0.00)
-  0%|[34m          [0m| 0/1 [00:00<?, ?it/s]{'load_data': '0.000', 'extract_feat': '0.001', 'forward': '0.092', 'batch_size': '1', 'rtf': '0.046'}, : 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.88it/s]rtf_avg: 0.046: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.87it/s]                                                                                          rtf_avg: 0.046: 100%|[34m██████████[0m| 1/1 [00:00<00:00, 10.86it/s]

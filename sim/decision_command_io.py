@@ -1,14 +1,14 @@
 """
-决策结果 -> 仿真 的JSON命令桥（写端/读端共用，纯标准库）。
+决策结果 -> 运动查看器的 JSON 命令桥（写端/读端共用，纯标准库）。
 
 沿用本仓库既有的跨进程模式（audio_process_worker那套）：写端原子写JSON文件
 （临时文件+os.replace），读端轮询，读失败沿用上一次的值。
 
 写端有两个：bombu_live_demo.py(实时模式) 和 sim/replay_decision_driver.py(回放模式)；
-读端只有一个：sim/bangboo_head_sim.py。两种模式写的是同一种文件，仿真端无需区分。
+读端为 sim/robot_viewer_server.py。两种模式写的是同一种文件，查看器无需区分。
 
 文件路径用环境变量 BOMBU_DECISION_STATE_PATH 指定，默认 bombu_decision_state.json
-（相对当前工作目录——实时/回放驱动和仿真脚本要么在同一目录启动，要么都显式设这个环境变量）。
+（相对当前工作目录——实时/回放驱动和查看器要么在同一目录启动，要么都显式设这个环境变量）。
 """
 
 import json

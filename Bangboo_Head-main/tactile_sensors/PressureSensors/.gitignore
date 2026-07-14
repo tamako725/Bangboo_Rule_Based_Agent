@@ -1,5 +1,0 @@
-# Arduino CLI may generate these debug helper files in the sketch directory.
-debug.cfg
-debug_custom.json
-esp32s3.svd
-
