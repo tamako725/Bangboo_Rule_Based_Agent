@@ -13,6 +13,7 @@ export class FaceDisplay {
         this.activeAction = null;
         this.actionStartedAt = performance.now();
         this.lastFrameKey = null;
+        this.currentFrame = null;
         this.canvas = document.createElement('canvas');
         this.canvas.width = FACE_CANVAS.width;
         this.canvas.height = FACE_CANVAS.height;
@@ -68,7 +69,7 @@ export class FaceDisplay {
     }
 
     update(actionCode) {
-        if (!this.material) return;
+        if (!this.material) return null;
         if (actionCode !== this.activeAction) {
             this.activeAction = actionCode;
             this.actionStartedAt = performance.now();
@@ -79,6 +80,8 @@ export class FaceDisplay {
             this.lastFrameKey = frame.key;
             this.drawFrame(frame.frame);
         }
+        this.currentFrame = frame;
+        return frame;
     }
 
     drawFrame(frame) {

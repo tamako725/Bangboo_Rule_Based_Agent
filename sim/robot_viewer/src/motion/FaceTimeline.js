@@ -33,38 +33,68 @@ export function eyePair(primitive, options = {}) {
     ]);
 }
 
-const atomicFrame = (durationMs, eyes) => Object.freeze({ durationMs, eyes: Object.freeze(eyes) });
+const atomicFrame = (durationMs, eyes, metadata = {}) => Object.freeze({
+    durationMs,
+    eyes: Object.freeze(eyes),
+    role: 'key',                 // key: 可停留的关键表情；transition: 只能在过渡序列中播放
+    transition: null,
+    sequenceIndex: null,
+    ...metadata,
+});
+const transitionFrame = (durationMs, eyes, transition, sequenceIndex) => atomicFrame(durationMs, eyes, {
+    role: 'transition', transition, sequenceIndex,
+});
 
 // 原子帧：每一项都是可被任意动作时间线复用、重排或单独改造的最小表情单位。
 export const FACE_ATOMIC_FRAMES = Object.freeze({
     idle_open: atomicFrame(1200, eyePair('ring')),
-    blink_chevron: atomicFrame(90, eyePair('chevron', { scale: 0.72 })),
-    blink_closed: atomicFrame(110, eyePair('bar', { scale: 0.82 })),
+    blink_narrow_in: transitionFrame(70, eyePair('chevron', { scale: 0.48 }), 'blink', 1),
+    blink_closed: transitionFrame(95, eyePair('bar', { scale: 0.82 }), 'blink', 2),
+    blink_narrow_out: transitionFrame(70, eyePair('chevron', { scale: 0.48 }), 'blink', 3),
     curious_open: atomicFrame(650, eyePair('ring', { left: { y: -16, rotationDeg: -8 }, right: { y: 16, rotationDeg: 8 } })),
     happy_arc: atomicFrame(700, eyePair('smileArc', { y: -12 })),
-    happy_blink: atomicFrame(100, eyePair('smileArc', { y: 4, scale: 0.72 })),
+    happy_lid_in: transitionFrame(70, eyePair('smileArc', { y: 2, scale: 0.72 }), 'happy_blink', 1),
+    happy_blink_closed: transitionFrame(90, eyePair('bar', { y: 14, scale: 0.70 }), 'happy_blink', 2),
+    happy_lid_out: transitionFrame(70, eyePair('smileArc', { y: 2, scale: 0.72 }), 'happy_blink', 3),
     wary_lid: atomicFrame(700, eyePair('frownArc', { y: 8 })),
-    wary_chevron: atomicFrame(150, eyePair('chevron', { scale: 0.82, rotationDeg: 8 })),
+    wary_narrow_in: transitionFrame(70, eyePair('chevron', { scale: 0.56, rotationDeg: 8 }), 'wary_blink', 1),
+    wary_blink_closed: transitionFrame(90, eyePair('bar', { scale: 0.72, rotationDeg: 4 }), 'wary_blink', 2),
+    wary_narrow_out: transitionFrame(70, eyePair('chevron', { scale: 0.56, rotationDeg: 8 }), 'wary_blink', 3),
     sleepy_bar: atomicFrame(1000, eyePair('bar', { rotationDeg: 2, left: { rotationDeg: -2 } })),
-    sleepy_peek: atomicFrame(260, eyePair('smileArc', { y: 20, scale: 0.62 })),
+    sleepy_lift_in: transitionFrame(100, eyePair('smileArc', { y: 24, scale: 0.38 }), 'sleep_peek', 1),
+    sleepy_peek: transitionFrame(220, eyePair('smileArc', { y: 20, scale: 0.62 }), 'sleep_peek', 2),
+    sleepy_lift_out: transitionFrame(100, eyePair('smileArc', { y: 24, scale: 0.38 }), 'sleep_peek', 3),
     shy_chevron: atomicFrame(600, eyePair('chevron', { y: 12, scale: 0.82, left: { y: 30 }, right: { y: -6 } })),
+    shy_flash_in: transitionFrame(55, eyePair('chevron', { y: 12, scale: 0.58, left: { y: 24 }, right: { y: 0 } }), 'shy_flash', 1),
+    blank: transitionFrame(80, [], 'shy_flash', 2),
+    shy_flash_out: transitionFrame(55, eyePair('chevron', { y: 12, scale: 0.58, left: { y: 24 }, right: { y: 0 } }), 'shy_flash', 3),
     sad_arc: atomicFrame(750, eyePair('frownArc', { y: 8, scale: 0.9 })),
     dizzy_cross: atomicFrame(180, eyePair('cross', { scale: 0.9 })),
     dizzy_cross_tilt: atomicFrame(180, eyePair('cross', { rotationDeg: 12, scale: 0.9 })),
-    blank: atomicFrame(80, []),
 });
 
-const IDLE = Object.freeze(['idle_open', 'idle_open', 'blink_chevron', 'blink_closed', 'blink_chevron']);
-const CURIOUS = Object.freeze(['curious_open', 'curious_open', 'blink_chevron', 'curious_open']);
-const HAPPY = Object.freeze(['happy_arc', 'happy_arc', 'happy_blink', 'happy_arc']);
-const WARY = Object.freeze(['wary_lid', 'wary_lid', 'wary_chevron', 'wary_lid']);
-const SLEEPY = Object.freeze(['sleepy_bar', 'sleepy_bar', 'sleepy_peek', 'sleepy_bar']);
-const SHY = Object.freeze(['shy_chevron', 'shy_chevron', 'blank', 'shy_chevron']);
-const SAD = Object.freeze(['sad_arc', 'sad_arc', 'blink_closed', 'sad_arc']);
+// 同一 transition 的帧必须完整且连续地按此处顺序使用；下面的校验会拒绝打散、倒序或漏帧。
+export const FACE_TRANSITION_SEQUENCES = Object.freeze({
+    blink: Object.freeze(['blink_narrow_in', 'blink_closed', 'blink_narrow_out']),
+    happy_blink: Object.freeze(['happy_lid_in', 'happy_blink_closed', 'happy_lid_out']),
+    wary_blink: Object.freeze(['wary_narrow_in', 'wary_blink_closed', 'wary_narrow_out']),
+    sleep_peek: Object.freeze(['sleepy_lift_in', 'sleepy_peek', 'sleepy_lift_out']),
+    shy_flash: Object.freeze(['shy_flash_in', 'blank', 'shy_flash_out']),
+});
+
+const arrange = (...segments) => Object.freeze(segments.flat());
+const transition = (name) => FACE_TRANSITION_SEQUENCES[name];
+const IDLE = arrange(['idle_open', 'idle_open'], transition('blink'));
+const CURIOUS = arrange(['curious_open', 'curious_open'], transition('blink'), ['curious_open']);
+const HAPPY = arrange(['happy_arc', 'happy_arc'], transition('happy_blink'), ['happy_arc']);
+const WARY = arrange(['wary_lid', 'wary_lid'], transition('wary_blink'), ['wary_lid']);
+const SLEEPY = arrange(['sleepy_bar', 'sleepy_bar'], transition('sleep_peek'), ['sleepy_bar']);
+const SHY = arrange(['shy_chevron', 'shy_chevron'], transition('shy_flash'), ['shy_chevron']);
+const SAD = arrange(['sad_arc', 'sad_arc'], transition('blink'), ['sad_arc']);
 const DIZZY = Object.freeze(['dizzy_cross', 'dizzy_cross_tilt']);
 
 // 动作码 -> 原子帧序列。这里是为“每个动作”安排表情的唯一入口；
-// 例如把 M2U0I1E1 改成 ['happy_arc', 'blink_closed', 'happy_arc'] 即可。
+// 例如把 M2U0I1E1 改成 arrange(['happy_arc'], transition('happy_blink'), ['happy_arc'])。
 export const ACTION_FACE_TIMELINES = Object.freeze({
     M1U0I0E0: CURIOUS, M1U0I0E1: CURIOUS, M1U0I1E0: CURIOUS, M1U0I1E1: CURIOUS,
     M1U1I0E0: WARY,    M1U1I0E1: WARY,    M1U1I1E0: SHY,     M1U1I1E1: SHY,
@@ -83,7 +113,34 @@ export const ACTION_FACE_TIMELINES = Object.freeze({
 });
 
 export function timelineForAction(actionCode) {
-    return ACTION_FACE_TIMELINES[actionCode] || IDLE;
+    const timeline = ACTION_FACE_TIMELINES[actionCode] || IDLE;
+    assertTransitionOrder(timeline, actionCode || 'default');
+    return timeline;
+}
+
+const entryKey = (entry) => (typeof entry === 'string' ? entry : entry.frame);
+
+/** Reject an action timeline when it splits, skips or reverses a transition sequence. */
+export function assertTransitionOrder(timeline, label = 'timeline') {
+    for (let index = 0; index < timeline.length;) {
+        const key = entryKey(timeline[index]);
+        const frame = FACE_ATOMIC_FRAMES[key];
+        if (!frame) throw new Error(`${label}: 找不到原子帧 ${key}`);
+        if (frame.role !== 'transition') {
+            index += 1;
+            continue;
+        }
+        const expected = FACE_TRANSITION_SEQUENCES[frame.transition];
+        if (!expected || key !== expected[0]) {
+            throw new Error(`${label}: 过渡帧 ${key} 必须从 ${frame.transition} 的第 1 帧开始`);
+        }
+        for (let offset = 0; offset < expected.length; offset += 1) {
+            if (entryKey(timeline[index + offset]) !== expected[offset]) {
+                throw new Error(`${label}: 过渡序列 ${frame.transition} 必须连续为 ${expected.join(' → ')}`);
+            }
+        }
+        index += expected.length;
+    }
 }
 
 export function atomicFrameAt(timeline, elapsedMs) {
@@ -97,7 +154,16 @@ export function atomicFrameAt(timeline, elapsedMs) {
     for (const entry of entries) {
         const spec = typeof entry === 'string' ? { frame: entry } : entry;
         const duration = durationOf(entry);
-        if (cursor < duration) return { key: spec.frame, frame: FACE_ATOMIC_FRAMES[spec.frame] || FACE_ATOMIC_FRAMES.idle_open };
+        if (cursor < duration) {
+            const frame = FACE_ATOMIC_FRAMES[spec.frame] || FACE_ATOMIC_FRAMES.idle_open;
+            const sequence = frame.transition ? FACE_TRANSITION_SEQUENCES[frame.transition] : null;
+            return {
+                key: spec.frame,
+                frame,
+                transitionStep: sequence ? sequence.indexOf(spec.frame) + 1 : null,
+                transitionLength: sequence?.length ?? null,
+            };
+        }
         cursor -= duration;
     }
     return { key: 'idle_open', frame: FACE_ATOMIC_FRAMES.idle_open };

@@ -37,13 +37,14 @@ python sim/robot_viewer_server.py
 查看器运行时不再读取 PNG 表情帧，而是使用 [FaceTimeline.js](robot_viewer/src/motion/FaceTimeline.js)。其中：
 
 - `FACE_PRIMITIVES` 定义圆环、弧线、横条、尖括号和叉号等基础图元；
-- `FACE_ATOMIC_FRAMES` 用图元的左右镜像、位置、旋转和缩放组合出可复用的原子帧；
+- `FACE_ATOMIC_FRAMES` 用图元的左右镜像、位置、旋转和缩放组合出可复用的原子帧，并以 `role: 'key'` 或 `role: 'transition'` 显式标记其用途；
+- `FACE_TRANSITION_SEQUENCES` 固定眨眼、开心眨眼、警觉眨眼、困倦偷看、害羞闪断的逐帧顺序；运行时会拒绝漏帧、倒序或插入其他帧的过渡序列；
 - `ACTION_FACE_TIMELINES` 为全部 32 个动作码和两个特殊通道排列原子帧。
 
 例如可直接为一个动作重新排帧或覆盖某帧的时长：
 
 ```js
-M2U0I1E1: ['happy_arc', { frame: 'blink_closed', durationMs: 80 }, 'happy_arc']
+M2U0I1E1: arrange(['happy_arc'], transition('happy_blink'), ['happy_arc'])
 ```
 
 旧的 `assets/emotion_frames/` PNG 素材仍暂时保留在仓库中，但查看器已不再加载它们。

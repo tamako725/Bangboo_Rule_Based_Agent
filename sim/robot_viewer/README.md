@@ -14,4 +14,4 @@ python sim/robot_viewer_server.py
 浏览器端仅依赖 `three` 与 `urdf-loader`。
 
 表情不再从 PNG 帧库加载。请编辑 [src/motion/FaceTimeline.js](src/motion/FaceTimeline.js) 中的
-`FACE_PRIMITIVES`、`FACE_ATOMIC_FRAMES` 和 `ACTION_FACE_TIMELINES`，即可用基础图元编排每个动作码的原子表情帧。
+`FACE_PRIMITIVES`、`FACE_ATOMIC_FRAMES`、`FACE_TRANSITION_SEQUENCES` 和 `ACTION_FACE_TIMELINES`，即可用基础图元编排每个动作码的原子表情帧。过渡帧带有 `role: 'transition'` 标签，且必须以定义的完整顺序连续出现。

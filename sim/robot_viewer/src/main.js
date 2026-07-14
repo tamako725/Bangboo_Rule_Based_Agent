@@ -136,10 +136,13 @@ class BangbooViewer {
         try {
             const state = await this.fetchJSON('/api/motion');
             state.joint_names.forEach((name, index) => this.robot.joints[name]?.setJointValue(state.targets[index]));
-            this.faceDisplay?.update(state.active_code);
+            const faceFrame = this.faceDisplay?.update(state.active_code);
             this.elements.source.textContent = state.manual_code ? `手动：${state.requested_code}` : `决策：${state.source_code}`;
             this.elements.playing.textContent = `${state.active_code} · ${state.phase_cn}`;
-            this.elements.detail.textContent = [state.kind_cn, state.frame == null ? null : `帧 ${Number(state.frame).toFixed(1)}`, state.attention?.mode ? `注视 ${state.attention.mode}` : null].filter(Boolean).join(' · ');
+            const faceDetail = faceFrame?.frame.role === 'transition'
+                ? `表情过渡 ${faceFrame.frame.transition} ${faceFrame.transitionStep}/${faceFrame.transitionLength}`
+                : (faceFrame ? `表情关键帧 ${faceFrame.key}` : null);
+            this.elements.detail.textContent = [state.kind_cn, state.frame == null ? null : `帧 ${Number(state.frame).toFixed(1)}`, faceDetail, state.attention?.mode ? `注视 ${state.attention.mode}` : null].filter(Boolean).join(' · ');
             this.elements.select.value = state.manual_code || '';
             this.syncFaceTarget(state);
             this.setStatus('实时回放中。');
