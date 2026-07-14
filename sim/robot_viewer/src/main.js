@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import URDFLoader from 'urdf-loader';
 import { FaceDisplay } from './motion/FaceDisplay.js';
+import { configureExpressionMapping } from './motion/FaceTimeline.js';
 
 class BangbooViewer {
     constructor() {
@@ -20,6 +21,7 @@ class BangbooViewer {
         this.controls.enableDamping = true;
         this.robot = null;
         this.faceDisplay = null;
+        this.faceTargetOverlay = null;
         this.paused = false;
         this.requestInFlight = false;
         this.faceTargetRequest = Promise.resolve();
@@ -99,6 +101,7 @@ class BangbooViewer {
     async start() {
         try {
             const config = await this.fetchJSON('/api/config');
+            configureExpressionMapping(config.expression_mapping);
             this.elements.select.replaceChildren(new Option('跟随决策 JSON', ''));
             config.codes.forEach((code) => this.elements.select.add(new Option(code, code)));
             await this.loadRobot();
@@ -121,6 +124,7 @@ class BangbooViewer {
                     robot.traverse((item) => { if (item.isMesh) { item.castShadow = true; item.receiveShadow = true; } });
                     this.robot = robot;
                     this.scene.add(robot);
+                    this.createFaceTargetOverlay();
                     this.faceDisplay = new FaceDisplay(robot);
                     await this.faceDisplay.attach();
                     this.setStatus('已加载，等待运动轨迹。');
@@ -136,7 +140,10 @@ class BangbooViewer {
         try {
             const state = await this.fetchJSON('/api/motion');
             state.joint_names.forEach((name, index) => this.robot.joints[name]?.setJointValue(state.targets[index]));
-            const faceFrame = this.faceDisplay?.update(state.active_code, state);
+            const faceActionCode = state.phase === 'to_half_awake'
+                ? state.target_code
+                : state.active_code;
+            const faceFrame = this.faceDisplay?.update(faceActionCode, state);
             this.elements.source.textContent = state.manual_code ? `手动：${state.requested_code}` : `决策：${state.source_code}`;
             this.elements.playing.textContent = `${state.active_code} · ${state.phase_cn}`;
             let faceDetail = null;
@@ -152,6 +159,7 @@ class BangbooViewer {
             this.elements.detail.textContent = [state.kind_cn, state.frame == null ? null : `帧 ${Number(state.frame).toFixed(1)}`, faceDetail, state.attention?.mode ? `注视 ${state.attention.mode}` : null].filter(Boolean).join(' · ');
             this.elements.select.value = state.manual_code || '';
             this.syncFaceTarget(state);
+            this.updateFaceTargetOverlay(state.face_target, Boolean(state.manual_face_target));
             this.setStatus('实时回放中。');
             this.render();
         } catch (error) {
@@ -179,6 +187,37 @@ class BangbooViewer {
         this.elements.faceNote.textContent = state.manual_face_target
             ? '手动注视覆盖中；点击“跟随决策”恢复 JSON 目标。'
             : '跟随决策 JSON；未提供目标时使用默认位置。';
+    }
+
+    createFaceTargetOverlay() {
+        if (!this.robot || this.faceTargetOverlay) return;
+        const overlay = new THREE.Group();
+        overlay.name = 'BangbooFaceTarget';
+        overlay.visible = false;
+
+        // 青色实心点是当前人脸目标；半透明外环使它即使在远处也容易辨认。
+        const markerMaterial = new THREE.MeshBasicMaterial({ color: 0x55eaff, depthTest: false, depthWrite: false });
+        const haloMaterial = new THREE.MeshBasicMaterial({ color: 0x55eaff, transparent: true, opacity: 0.30, depthTest: false, depthWrite: false });
+        const marker = new THREE.Mesh(new THREE.SphereGeometry(0.028, 18, 12), markerMaterial);
+        marker.name = 'face-target-point';
+        const halo = new THREE.Mesh(new THREE.SphereGeometry(0.047, 18, 12), haloMaterial);
+        halo.name = 'face-target-halo';
+        overlay.add(halo, marker);
+
+        this.robot.add(overlay);
+        this.faceTargetOverlay = overlay;
+    }
+
+    updateFaceTargetOverlay(target, manual) {
+        if (!this.faceTargetOverlay) return;
+        if (!Array.isArray(target) || target.length !== 3) {
+            this.faceTargetOverlay.visible = false;
+            return;
+        }
+        this.faceTargetOverlay.visible = true;
+        this.faceTargetOverlay.position.set(target[0], target[1], target[2]);
+        const color = manual ? 0xffd45a : 0x55eaff;
+        this.faceTargetOverlay.children.forEach((item) => item.material?.color?.setHex(color));
     }
 
     async setManualFaceTarget(target) {

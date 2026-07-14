@@ -1,60 +1,63 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// FaceTimeline 是浏览器 ES module；以 data URL 导入同一份源码，避免把
-// Node 的模块类型配置混入查看器构建，并直接校验真实运行时的数据定义。
 const source = await readFile(new URL('../src/motion/FaceTimeline.js', import.meta.url), 'utf8');
 const timeline = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const displaySource = await readFile(new URL('../src/motion/FaceDisplay.js', import.meta.url), 'utf8');
+const viewerSource = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+const mapping = JSON.parse(await readFile(new URL('../../assets/emotion/index.json', import.meta.url), 'utf8'));
 
-// attach() 在首次 poll 前就会绘制启动帧，必须引用重建后仍存在的原子帧。
-assert.match(displaySource, /drawFrame\(FACE_ATOMIC_FRAMES\.normal_00\)/);
-assert.doesNotMatch(displaySource, /FACE_ATOMIC_FRAMES\.idle_open/);
+timeline.configureExpressionMapping(mapping);
+const configured = timeline.expressionMapping();
 
-for (const category of ['normal', 'serious', 'happy', 'sad', 'sleepy', 'excited', 'dizzy']) {
-    assert.equal(timeline.SOURCE_FACE_TIMELINES[category].length, 16, `${category} 必须完整保留原始 16 帧`);
+assert.equal(mapping.schema_version, 1);
+assert.equal(mapping.display.atomic_frame_fps, 2, '独立表情必须以 2 FPS 停留');
+assert.equal(mapping.display.bvh_expression_fps, 2, 'BVH 表情必须以 2 FPS 推进');
+assert.equal(mapping.mapping_authority.includes('唯一权威'), true);
+assert.match(viewerSource, /configureExpressionMapping\(config\.expression_mapping\)/);
+assert.doesNotMatch(viewerSource, /faceTargetLine|face-target-line/);
+
+// 参数化图元已完全移除；显示应直接把 PNG 绘制进屏幕 Canvas。
+assert.doesNotMatch(source, /FACE_PRIMITIVES|ellipseRing|ellipseArc|chevron/);
+assert.doesNotMatch(displaySource, /drawEye|drawPrimitive|FACE_PRIMITIVES/);
+assert.match(displaySource, /context\.drawImage\(image/);
+assert.equal(timeline.FACE_ATOMIC_FRAMES.normal_00.imageUrl, '/bangboo-emotions/normal/frame_00.png');
+
+for (const [name, frames] of Object.entries(configured.sequenceFrames)) {
+    assert.ok(frames.length > 1, `${name} 必须是连续原帧段`);
+    const [category, firstFrame] = frames[0].match(/^(.*)_(\d\d)$/).slice(1);
+    for (const [offset, key] of frames.entries()) {
+        const [, currentCategory, currentFrame] = key.match(/^(.*)_(\d\d)$/);
+        assert.equal(currentCategory, category, `${name} 不可跨类别拼帧`);
+        assert.equal(Number(currentFrame), Number(firstFrame) + offset, `${name} 原帧必须严格连续`);
+    }
 }
 
-// 保持 PNG 查看器原先的动作码 -> 表情类别语义；不能由通用“情绪猜测”改写。
-assert.equal(timeline.timelineForAction('M1U0I0E0')[0], 'normal_00');
-assert.equal(timeline.timelineForAction('M2U0I1E1')[0], 'excited_00');
-assert.equal(timeline.timelineForAction('M3U1I0E0')[0], 'sad_00');
-assert.deepEqual(timeline.timelineForAction('M4U0I0E0'), [
-    'sleepy_07', 'sleepy_08', 'sleepy_09', 'sleepy_10',
-    'sleepy_11', 'sleepy_12', 'sleepy_13', 'sleepy_14',
-], '睡觉只循环 sleepy 07–14 帧');
-assert.deepEqual(timeline.timelineForAction('M4U0I1E0'), timeline.SLEEPY_HALF_AWAKE_TIMELINE,
-    '半梦半醒必须播放 sleepy 00–15 全序列');
-assert.equal(timeline.timelineForAction('SAFETY_OVERRIDE')[0], 'dizzy_00');
-
-for (const [action, frames] of Object.entries(timeline.ACTION_FACE_TIMELINES)) {
-    assert.doesNotThrow(() => timeline.assertTransitionOrder(frames, action), `${action} 不可引用缺失原子帧`);
+assert.equal(mapping.actions.length, 26, '交付文档的动作目录必须完整登记');
+for (const action of mapping.actions) {
+    const hasSchedule = Object.hasOwn(configured.actionSchedules, action.action_code);
+    assert.ok(hasSchedule || action.status === 'document_has_no_screen_timeline', `${action.action_code} 未声明表情策略`);
 }
 
-// happy 的弧位于屏幕下方且向上拱，sad/serious 则是向下的 U 形；
-// 这两个方向必须随每帧的尺寸覆写一起保留，不能回退为默认弧。
-assert.equal(timeline.FACE_ATOMIC_FRAMES.happy_03.eyes[0].geometry.startDeg, 200);
-assert.equal(timeline.FACE_ATOMIC_FRAMES.happy_03.eyes[0].geometry.endDeg, 340);
-assert.equal(timeline.FACE_ATOMIC_FRAMES.happy_05.eyes[0].geometry.startDeg, 200);
-assert.equal(timeline.FACE_ATOMIC_FRAMES.happy_05.eyes[0].geometry.endDeg, 340);
-assert.equal(timeline.FACE_ATOMIC_FRAMES.sad_04.eyes[0].geometry.startDeg, 20);
-assert.equal(timeline.FACE_ATOMIC_FRAMES.sad_04.eyes[0].geometry.endDeg, 160);
-
-const closed = timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 33 });
+const closed = timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, fps: 24, frame: 33 });
 assert.equal(closed?.key, 'sleepy_07');
-assert.equal(closed.frame.eyes.length, 2);
-assert.equal(closed.frame.eyes[0].mirror, false, '闭眼左条不可被镜像后二次翻转');
-assert.equal(closed.frame.eyes[1].mirror, false, '闭眼右条不可被镜像');
-assert.ok(closed.frame.eyes[0].rotationDeg < 0 && closed.frame.eyes[1].rotationDeg > 0,
-    '闭眼两条必须具有相反的屏幕倾角');
-assert.equal(Math.abs(closed.frame.eyes[0].x), Math.abs(closed.frame.eyes[1].x), '闭眼条必须左右等距');
-assert.equal(Math.abs(closed.frame.eyes[0].rotationDeg), Math.abs(closed.frame.eyes[1].rotationDeg), '闭眼条必须等角镜像');
+assert.equal(closed?.frame.imageUrl, '/bangboo-emotions/sleepy/frame_07.png');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, fps: 24, frame: 11 })?.key, 'dizzy_00');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, fps: 24, frame: 12 })?.key, 'dizzy_01');
+assert.equal(timeline.frameFaceAt('M2U0I1E1', { phase: 'loop', frame_count: 53, fps: 24, frame: 0 })?.key, 'happy_03');
+assert.equal(timeline.frameFaceAt('M4U0I1E0', { phase: 'loop', frame_count: 178, fps: 24, frame: 0 })?.key, 'sleepy_07');
+const halfAwakeStart = timeline.halfAwakeTransitionFaceAt('M4U0I1E0', {
+    phase: 'to_half_awake', transition_progress: 0,
+});
+const halfAwakeEnd = timeline.halfAwakeTransitionFaceAt('M4U0I1E0', {
+    phase: 'to_half_awake', transition_progress: 1,
+});
+assert.equal(halfAwakeStart?.source, 'half-awake-transition');
+assert.equal(halfAwakeStart?.progress, 0);
+assert.equal(halfAwakeEnd?.progress, 1);
+assert.equal(timeline.halfAwakeTransitionFaceAt('M4U0I1E0', { phase: 'loop' }), null);
+assert.equal(timeline.atomicFrameAt(timeline.timelineForAction('M4U0I0E0'), 0).key, 'sleepy_07');
+assert.equal(timeline.atomicFrameAt(timeline.timelineForAction('M4U0I0E0'), 499).key, 'sleepy_07');
+assert.equal(timeline.atomicFrameAt(timeline.timelineForAction('M4U0I0E0'), 500).key, 'sleepy_08');
 
-assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 0 })?.key, 'dizzy_00');
-assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 3 })?.key, 'dizzy_03');
-assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 4 })?.key, 'dizzy_00');
-assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 40 })?.key, 'sleepy_14');
-assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 41 })?.key, 'sleepy_07');
-assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 52 })?.key, 'dizzy_00');
-
-console.log('face timeline source-sequence checks passed');
+console.log('emotion index authority checks passed');

@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "mapping_authority": "index.json",
   "source_frame_library": {
     "path": "../emotion_frames",
     "fps": 4.0,

@@ -21,6 +21,7 @@ yolov8n.pt
 bombu_audio_state.json
 bombu_dline_state.json
 bombu_decision_state.json
+sim/.robot_viewer_face_target.json
 
 # Isaac仿真生成的资产（由sim/prepare_urdf.py和URDF转换器生成，可重建）
 sim/assets/

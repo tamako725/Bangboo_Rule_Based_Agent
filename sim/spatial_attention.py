@@ -22,6 +22,8 @@ QUIET_COMPANION_CODE = "M4U0I1E1"
 TARGET_FILTER_SECONDS = 0.35
 MAX_TARGET_PITCH_DEG = 22.0
 MAX_TARGET_YAW_DEG = 25.0
+SEARCH_CENTER_EPSILON_DEG = 3.0
+SEARCH_FALLBACK_AWAY_YAW_DEG = 10.0
 
 # The fixed target direction authored into each BVH. The runtime look direction
 # replaces this baseline while the frame mask is active.
@@ -119,21 +121,19 @@ def attention_weight_for_context(context):
             _window_weight(frame, 10.0, 27.0, 103.0, 120.0),
             _window_weight(frame, 130.0, 147.0, 223.0, 240.0),
         )
-    # 温和找人复用M2U0I0E0的BVH，但其语义是持续搜寻当前用户，整段保持人脸跟踪。
+    # 温和找人由控制器按“背向扫描 -> 转向 -> 锁定人脸 -> 回正”的帧段
+    # 重定向，不能把整段一律替换成人脸朝向。
     if code == "M1U0I1E0" and phase == "single":
-        return 1.0
+        return 0.0
     if code == "M2U0I0E0" and phase == "single":
         return _window_weight(frame, 80.0, 95.0, 125.0, 140.0)
     if code == "M2U0I0E1" and phase == "single":
         return _window_weight(frame, 80.0, 100.0, 130.0, 171.0)
-    if code == "M2U0I1E0":
-        # The action library splits this response into a 0-150 frame body,
-        # a held pose, and a 150-165 frame exit. Keep the user's gaze through
-        # the body and release it only while that independent exit plays.
-        if phase in ("entry", "loop"):
-            return 1.0
-        if phase == "exit":
-            return _segment_fade_out(frame, frame_count)
+    if code == "M2U0I1E0" and phase == "single":
+        # 原BVH的41~64帧把头从中性转到约-10°的侧倾朝向，64~145帧
+        # 保持该朝向，146~194帧回正。把这条固定朝向重定向到实时人脸
+        # 目标，进出都沿原有节奏平滑混合，耳朵和侧倾表达保持不变。
+        return _window_weight(frame, 40.0, 64.0, 145.0, 194.0)
     if code == "M2U0I1E1":
         if phase in ("entry", "loop"):
             return 1.0
@@ -308,6 +308,63 @@ class SpatialAttentionController:
             return self._quiet_offset.copy()
         return (1.0 - _bezier_alpha(u)) * self._quiet_offset
 
+    def _modify_gentle_search_pose(self, targets, context):
+        """Retarget 温和找人 while keeping its authored ear/tilt performance.
+
+        The source clip scans its first side, turns across while briefly
+        listening, then observes the other side.  Runtime target direction
+        assigns the first scan to the side opposite the face and the second
+        observation to the face itself.
+        """
+        frame = float(context["frame"])
+        source_pitch = float(targets[PITCH_INDEX])
+        source_yaw = float(targets[YAW_INDEX])
+        face_pitch = self._filtered_pitch
+        face_yaw = self._filtered_yaw
+        if abs(face_yaw) < np.deg2rad(SEARCH_CENTER_EPSILON_DEG):
+            away_yaw = np.deg2rad(SEARCH_FALLBACK_AWAY_YAW_DEG)
+        else:
+            away_yaw = -face_yaw
+
+        if frame <= 32.0:
+            # Start from the source pose, then settle on the face-opposite
+            # side before the authored listening beat begins.
+            weight = _ramp(frame, 0.0, 24.0)
+            targets[YAW_INDEX] = (1.0 - weight) * source_yaw + weight * away_yaw
+            pitch_weight = 0.0
+            mode = "search-away"
+        elif frame <= 51.0:
+            # The closed-eye/listening beat is the deliberate reorientation.
+            weight = _ramp(frame, 33.0, 51.0)
+            targets[YAW_INDEX] = (1.0 - weight) * away_yaw + weight * face_yaw
+            pitch_weight = weight
+            mode = "search-turn-to-face"
+        elif frame <= 112.0:
+            targets[YAW_INDEX] = face_yaw
+            pitch_weight = 1.0
+            mode = "search-face-lock"
+        else:
+            # Preserve the authored return-to-neutral ending.
+            release = _ramp(frame, 112.0, 141.0)
+            targets[YAW_INDEX] = (1.0 - release) * face_yaw + release * source_yaw
+            pitch_weight = 1.0 - release
+            mode = "search-release"
+
+        targets[PITCH_INDEX] = source_pitch + pitch_weight * face_pitch
+        lowers = np.array([JOINT_LIMITS[name][0] for name in JOINT_NAMES])
+        uppers = np.array([JOINT_LIMITS[name][1] for name in JOINT_NAMES])
+        targets = np.clip(targets, lowers, uppers)
+        self._last_debug = {
+            "enabled": self.enabled,
+            "mode": mode,
+            "weight": float(pitch_weight),
+            "frame": context.get("frame"),
+            "phase": context.get("phase"),
+            "pitch_deg": float(np.rad2deg(face_pitch)),
+            "yaw_deg": float(np.rad2deg(face_yaw)),
+        }
+        return targets
+
     def modify_pose(self, targets, context, now):
         targets = np.asarray(targets, dtype=np.float64).copy()
         code = context.get("code") if context else None
@@ -315,6 +372,14 @@ class SpatialAttentionController:
             if code == QUIET_COMPANION_CODE:
                 self._start_quiet_phase("face", now)
             self._last_code = code
+
+        if (
+            self.enabled
+            and code == "M1U0I1E0"
+            and context.get("phase") == "single"
+            and context.get("frame") is not None
+        ):
+            return self._modify_gentle_search_pose(targets, context)
 
         weight = (
             _pose_attention_weight(context, targets[YAW_INDEX])

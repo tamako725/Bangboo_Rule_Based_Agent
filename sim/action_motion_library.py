@@ -9,7 +9,6 @@
     连贯动画：M1U0I1E0 温和找人  M1U0I1E1 主动邀请关注  M2U0I0E0 低强度接收
              M2U0I0E1 短促确认      M2U1I1E1 害羞慌张
              M4U1I1E0 装睡偷看
-    运行时切分：M2U0I1E0 温柔回应（主段 + 保持 + 独立渐出）
     每组动画 = 渐入(entry) + 循环(loop) + 渐出(exit) 三段，相位状态机：
         切入 -> 播一遍渐入 -> 无缝进入循环（资产的段边界帧是连续的）
         循环 -> 在loop段内部裁切出首尾闭合周期播放，避免回绕跳变
@@ -46,6 +45,10 @@ except ImportError:
 
 DEFAULT_BLEND_SECONDS = 0.4
 URGENT_BLEND_SECONDS = 0.15
+MAX_JOINT_SPEED_DEG_PER_SEC = 120.0
+# 用户要求逐帧保持原始 BVH 的动作。此列表中的动作仍在切入时使用既有混合，
+# 但进入动作后不再经过速度限制器，确保源帧节奏和幅度原样保留。
+RAW_BVH_CODES = ("M2U0I1E0",)
 URGENT_CODES = ("SAFETY_OVERRIDE", "COMMAND_STOP")
 LOOP_CROP_SEAM_THRESHOLD_DEG = 0.05
 LOOP_CROP_MIN_SECONDS = 0.8
@@ -65,7 +68,7 @@ MOTION_GROUPS = {
                  "邦布M4-U0-I0-E1待机渐入状态0~5帧.bvh",
                  "邦布M4-U0-I0-E1待机循环状态5~117帧.bvh",
                  "邦布M4-U0-I0-E1待机渐出状态117~122帧.bvh"),
-    "M4U0I0E0": ("M4-U0-I0-E0睡觉",
+    "M4U0I0E0": ("M4-U0-I0-E0 睡觉",
                  "邦布M4-I0-U0-E0动画第0~22帧（改过）.bvh",
                  "邦布M4-I0-U0-E0动画第22~208帧（改过）.bvh",
                  "邦布M4-I0-U0-E0动画第208~240帧（改过）.bvh"),
@@ -96,6 +99,7 @@ SINGLE_MOTIONS = {
     "M1U0I1E1": ("M1-U0-I1-E1 主动邀请关注", "邦布M1-U0-I1-E1动画.bvh"),
     "M2U0I0E0": ("M2-U0-I0-E0 低强度接收", "邦布M2-U0-I0-E0动画.bvh"),
     "M2U0I0E1": ("M2-U0-I0-E1 短促确认", "邦布M2-U0-I0-E1动画.bvh"),
+    "M2U0I1E0": ("M2-U0-I1-E0 温柔回应", "邦布M2-U0-I1-E0动画.bvh"),
     "M2U1I1E1": ("M2-U1-I1-E1 害羞慌张", "邦布M2-U1-I1-E1动画.bvh"),
     "M4U1I1E0": ("M4-U1-I1-E0 装睡偷看", "邦布M4-U1-I1-E0动画.bvh"),
 }
@@ -106,19 +110,13 @@ TRIMMED_SINGLE_MOTIONS = {
     "M1U0I1E0": ("M1-U0-I1-E0 温和找人", "邦布M1-U0-I1-E0动画.bvh", 142),  # end-exclusive
 }
 
-# 从单一BVH运行时切出的主段和收尾段。主段保持在其末帧，只有动作切换时才播放
-# 独立的渐出段；起止帧各自包含边界帧，保证主段和渐出段连续。
-SPLIT_SINGLE_MOTIONS = {
-    "M2U0I1E0": (
-        "M2-U0-I1-E0 温柔回应",
-        "邦布M2-U0-I1-E0动画.bvh",
-        150,
-        165,
-    ),
-}
+# 为后续确实存在“原始单 BVH 内部已划分循环段”的动作预留扩展点。温柔回应
+# 必须完整播放交付 BVH，不能在此切帧或重新编排。
+SPLIT_SINGLE_MOTIONS = {}
 
-# 没有专属动画、复用其他组动画的动作码。
-MOTION_ALIASES = {}
+# 没有专属 BVH 的动作使用经语义复核的同类已接入动画，避免在查看器中退化为
+# 固定姿态。M1U1I1E0 的“害羞偷看”复用 M2U1I1E0 的“戒备偷看”循环资产。
+MOTION_ALIASES = {"M1U1I1E0": "M2U1I1E0"}
 
 # 姿态用5个"语义角度"描述（度）：[头pitch, 头roll, 头yaw, 耳pitch, 耳roll]
 # 头部三项就是脖子关节角(中性位=0)；耳朵两项是基于URDF零位的左耳语义偏移，
@@ -380,11 +378,11 @@ def _load_motion_groups():
         trimmed_motion["targets"] = full_motion["targets"][:end_frame].copy()
         trimmed_motion["duration"] = len(trimmed_motion["targets"]) / trimmed_motion["fps"]
         motions[code] = _AnimatedMotion.single(trimmed_motion)
-    for code, (folder, file_name, body_end_frame, exit_end_frame) in SPLIT_SINGLE_MOTIONS.items():
+    for code, (folder, file_name, entry_end_frame, loop_start_frame, loop_end_frame, exit_end_frame) in SPLIT_SINGLE_MOTIONS.items():
         base = os.path.join(MOTION_DIR, folder)
         full_motion = load_bvh_motion(os.path.join(base, file_name), reference=ref)
         frames = full_motion["targets"]
-        if not 0 < body_end_frame < exit_end_frame < len(frames):
+        if not 0 < entry_end_frame <= loop_start_frame < loop_end_frame < exit_end_frame < len(frames):
             raise ValueError(f"{code} 的运行时切分帧范围无效")
 
         def segment(start_frame, end_frame):
@@ -396,14 +394,10 @@ def _load_motion_groups():
                 "clipped_frames": 0,
             }
 
-        hold = {
-            "targets": frames[body_end_frame:body_end_frame + 1].copy(),
-            "fps": full_motion["fps"],
-            "duration": 0.0,
-            "clipped_frames": 0,
-        }
         motions[code] = _AnimatedMotion(
-            segment(0, body_end_frame), hold, segment(body_end_frame, exit_end_frame)
+            segment(0, entry_end_frame),
+            segment(loop_start_frame, loop_end_frame),
+            segment(loop_end_frame, exit_end_frame),
         )
     for alias, target in MOTION_ALIASES.items():
         motions[alias] = motions[target]
@@ -436,6 +430,7 @@ class ActionMotionLibrary:
         self._blend_start = -1e9
         self._blend_dur = blend_seconds
         self._last_targets = NEUTRAL_POSE.copy()
+        self._last_output_time = None
 
     def known_codes(self):
         return sorted(self._pose_table.keys())
@@ -491,9 +486,20 @@ class ActionMotionLibrary:
             "frame": None,
             "frame_count": 0,
             "fps": 0.0,
+            "transition_progress": None,
         }
         motion = self._motions.get(self._active_code)
-        if motion is None or self._phase == TO_HALF_AWAKE_PHASE:
+        if self._phase == TO_HALF_AWAKE_PHASE:
+            transition = self._transition
+            duration = max(float(transition["duration"]), 1e-9)
+            context.update({
+                "code": HALF_AWAKE_CODE,
+                "transition_progress": min(
+                    max((float(t) - transition["start"]) / duration, 0.0), 1.0
+                ),
+            })
+            return context
+        if motion is None:
             return context
 
         elapsed = max(float(t) - self._phase_start, 0.0)
@@ -522,6 +528,26 @@ class ActionMotionLibrary:
         self._blend_start = t
         self._blend_dur = duration
 
+    def _limit_joint_speed(self, targets, t):
+        """Smooth discontinuous source BVH frames without changing their ordering.
+
+        A few delivered BVHs contain single-frame ear jumps around 10 degrees.
+        The viewer samples at 60 Hz, so cap per-joint angular velocity and let
+        the following samples catch up over a short, visually continuous span.
+        """
+        if self._active_code in RAW_BVH_CODES:
+            self._last_output_time = float(t)
+            return targets
+        if self._last_output_time is None:
+            self._last_output_time = float(t)
+            return targets
+        dt = max(float(t) - self._last_output_time, 0.0)
+        self._last_output_time = float(t)
+        if dt <= 0.0:
+            return self._last_targets.copy()
+        max_delta = np.deg2rad(MAX_JOINT_SPEED_DEG_PER_SEC) * min(dt, 1.0 / 30.0)
+        return self._last_targets + np.clip(targets - self._last_targets, -max_delta, max_delta)
+
     def _sample_motion_elapsed(self, code, phase, elapsed):
         motion = self._motions[code]
         elapsed = max(elapsed, 0.0)
@@ -545,13 +571,27 @@ class ActionMotionLibrary:
     def _begin_to_half_awake(self, t):
         """从当前轨迹平静收束到半梦半醒，始终保持切换瞬间的姿态连续。"""
         source_motion = self._motions.get(self._active_code)
+        from_phase = self._phase
+        from_elapsed = max(t - self._phase_start, 0.0)
+        if source_motion is not None:
+            # _last_targets may include a caller-side overlay (for example
+            # spatial face attention), whereas this sampler is the unmodified
+            # BVH trajectory.  Preserve that displayed-pose difference as a
+            # decaying transition offset so the first to_half_awake frame is
+            # exactly continuous with the pose that was just rendered.
+            source_pose_at_start = self._sample_motion_elapsed(
+                self._active_code, from_phase, from_elapsed
+            )
+        else:
+            source_pose_at_start = self._last_targets.copy()
         self._transition = {
             "from_code": self._active_code,
             "from_pose": self._last_targets.copy(),
-            "from_phase": self._phase,
-            "from_elapsed": max(t - self._phase_start, 0.0),
+            "from_phase": from_phase,
+            "from_elapsed": from_elapsed,
             "center": self._transition_center(self._active_code),
             "source_motion": source_motion,
+            "source_display_offset": self._last_targets - source_pose_at_start,
             "start": t,
             "duration": TO_HALF_AWAKE_SECONDS,
         }
@@ -587,6 +627,10 @@ class ActionMotionLibrary:
             )
         else:
             source_pose = transition["from_pose"]
+        # The sampling above is raw BVH, but the last rendered source pose can
+        # contain a spatial-attention overlay.  Fade that visual correction
+        # with the source action instead of dropping it at the phase boundary.
+        source_pose = source_pose + (1.0 - alpha) * transition["source_display_offset"]
         source_quiet = transition["center"] + (1.0 - alpha) * (
             source_pose - transition["center"]
         )
@@ -740,6 +784,7 @@ class ActionMotionLibrary:
         else:
             targets = raw
 
+        targets = self._limit_joint_speed(targets, t)
         self._last_targets = targets
         return targets
 

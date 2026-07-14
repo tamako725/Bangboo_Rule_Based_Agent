@@ -13,10 +13,14 @@ python sim/robot_viewer_server.py
 
 浏览器端仅依赖 `three` 与 `urdf-loader`。
 
-表情不再从 PNG 帧库加载，但每个基础图元和原子帧都按原始 `emotion_frames` 的 640×262 帧库校准。请编辑 [src/motion/FaceTimeline.js](src/motion/FaceTimeline.js) 中的 `FACE_PRIMITIVES`、`SOURCE_FACE_TIMELINES`、`FACE_ATOMIC_FRAMES` 与 `ACTION_FACE_TIMELINES`。七类源表情均严格保留 `frame_00 → frame_15` 的 4 FPS 顺序；只有原始素材实际变化的帧才标为 `role: 'transition'`。
+表情直接加载原始 `emotion_frames` PNG；没有参数化图元、镜像规则或代码内动作映射。唯一权威来源是 `../assets/emotion/index.json`：它定义连续帧序列、2 FPS 显示策略、默认回退以及各动作的局部 BVH 帧区间。服务端会把该文件随 `/api/config` 下发给浏览器。
 
-修改后运行 `npm run verify:face`，它会校验七类均完整保留 16 帧、动作码类别映射和 M1 闭眼条的镜像对称关系。
+修改映射后运行：
 
-其中 `M4U0I0E0`（睡觉）只循环 `sleepy/frame_07–14`，`M4U0I1E0`（半梦半醒）则循环完整的 `sleepy/frame_00–15`。
+```bash
+npm run sync:expression-archives
+npm run verify:face
+npm run build
+```
 
-如果表情需要和特定 BVH 的帧号严格对齐，请在 `BVH_FRAME_FACE_TIMELINES` 添加该动作码的帧区间。`M1U0I1E0` 已示范：0–32 睁眼、33–51 横条闭眼、52–141 睁眼。
+`sync:expression-archives` 只把权威映射复制为各动作目录的审阅副本；运行时始终读取 `index.json`。

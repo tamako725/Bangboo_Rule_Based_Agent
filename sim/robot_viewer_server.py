@@ -34,15 +34,37 @@ from sim.spatial_attention import SpatialAttentionController
 VIEWER_DIST = REPO_ROOT / "sim" / "robot_viewer" / "dist"
 HEAD_ASSET_ROOT = REPO_ROOT / "sim" / "assets" / "small_head_ear"
 EMOTION_ASSET_ROOT = REPO_ROOT / "sim" / "assets" / "emotion_frames"
+EMOTION_ARCHIVE_ROOT = REPO_ROOT / "sim" / "assets" / "emotion"
+EXPRESSION_MAPPING_PATH = EMOTION_ARCHIVE_ROOT / "index.json"
 DEFAULT_FACE_TARGET = (0.65, 0.0, 0.48)
 FACE_CENTER_LOCAL = np.array((0.095, -0.015, 0.161), dtype=np.float64)
+# FaceDisplay.js uses a 0.148 m wide, 640:262 display.  For gentle-search
+# locking, the visual reference is deliberately the screen's upper midpoint,
+# not its geometric centre: when that point meets the face, the whole display
+# sits naturally a little below the viewer's eye line.
+FACE_SCREEN_HEIGHT_M = 0.148 * 262.0 / 640.0
+FACE_SCREEN_TOP_CENTER_LOCAL = FACE_CENTER_LOCAL + np.array(
+    (0.0, 0.0, FACE_SCREEN_HEIGHT_M / 2.0), dtype=np.float64
+)
 FACE_TARGET_BOUNDS = ((0.25, 1.50), (-0.80, 0.80), (0.15, 1.20))
+FACE_TARGET_STATE_PATH = REPO_ROOT / "sim" / ".robot_viewer_face_target.json"
+
+
+def face_reference_point_for_action(code: str) -> np.ndarray:
+    """Return the robot point that should coincide with the face target."""
+    # 温和找人锁定用户时，以屏幕上沿中心对准；其他动作保持屏幕中心注视。
+    return FACE_SCREEN_TOP_CENTER_LOCAL if code == "M1U0I1E0" else FACE_CENTER_LOCAL
 
 
 class MotionRuntime:
     """Thread-safe adapter from the decision JSON file to joint targets."""
 
-    def __init__(self, fixed_code: str | None, enable_face_target: bool):
+    def __init__(
+        self,
+        fixed_code: str | None,
+        enable_face_target: bool,
+        face_target_state_path: Path = FACE_TARGET_STATE_PATH,
+    ):
         self.motion = ActionMotionLibrary()
         self.reader = DecisionReader()
         self.attention = SpatialAttentionController(enabled=enable_face_target)
@@ -52,12 +74,40 @@ class MotionRuntime:
         # 决策/回放脚本提供的目标与网页操作者的目标分开保存。手动目标存在时
         # 优先级最高，避免下一次 JSON 轮询立刻把用户的调整覆盖掉。
         self.scripted_face_target = np.array(DEFAULT_FACE_TARGET, dtype=np.float64)
-        self.manual_face_target: np.ndarray | None = None
+        self.face_target_state_path = Path(face_target_state_path)
+        self.manual_face_target = self._load_manual_face_target()
         self.started_at = monotonic()
         self.lock = Lock()
 
         if fixed_code and fixed_code not in self.motion.known_codes():
             raise ValueError(f"未知动作码: {fixed_code}")
+
+    def _load_manual_face_target(self) -> np.ndarray | None:
+        """Restore the last explicit browser target; invalid local state is ignored."""
+        try:
+            payload = json.loads(self.face_target_state_path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or payload.get("manual_face_target") is None:
+                return None
+            return self._coerce_face_target(payload["manual_face_target"])
+        except (OSError, ValueError, json.JSONDecodeError):
+            return None
+
+    def _save_manual_face_target(self) -> None:
+        """Persist the manual override atomically without touching decision JSON."""
+        payload = {
+            "schema_version": 1,
+            "manual_face_target": (
+                None if self.manual_face_target is None else self.manual_face_target.tolist()
+            ),
+        }
+        temporary_path = self.face_target_state_path.with_suffix(".tmp")
+        try:
+            self.face_target_state_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary_path.write_text(json.dumps(payload, ensure_ascii=False) + "\n", encoding="utf-8")
+            temporary_path.replace(self.face_target_state_path)
+        except OSError as exc:
+            # 目标仍会在本次运行中生效；保存失败不应使控制接口失败。
+            print(f"[robot-viewer] 无法保存人脸目标: {exc}", file=sys.stderr)
 
     def set_manual_code(self, code: str | None) -> str | None:
         with self.lock:
@@ -86,6 +136,7 @@ class MotionRuntime:
         """Set a browser override, or clear it with ``None`` to follow JSON again."""
         with self.lock:
             self.manual_face_target = None if target is None else self._coerce_face_target(target)
+            self._save_manual_face_target()
             return None if self.manual_face_target is None else self.manual_face_target.tolist()
 
     def _update_face_target(self, decision: dict) -> None:
@@ -113,7 +164,9 @@ class MotionRuntime:
             if self.enable_face_target:
                 # The web viewer keeps its base at the origin, matching this
                 # simplified form of Isaac's face_target_vector_in_base().
-                self.attention.update_target_vector(face_target - FACE_CENTER_LOCAL, now)
+                self.attention.update_target_vector(
+                    face_target - face_reference_point_for_action(code), now
+                )
                 pose_modifier = self.attention.modify_pose
 
             targets = self.motion.get_targets(code, now, pose_modifier=pose_modifier)
@@ -132,6 +185,7 @@ class MotionRuntime:
                 "frame": context.get("frame"),
                 "frame_count": context.get("frame_count"),
                 "fps": context.get("fps"),
+                "transition_progress": context.get("transition_progress"),
                 "face_target": face_target.tolist() if self.enable_face_target else None,
                 "manual_face_target": (
                     self.manual_face_target.tolist() if self.enable_face_target and self.manual_face_target is not None else None
@@ -148,6 +202,7 @@ class ViewerRequestHandler(SimpleHTTPRequestHandler):
 
     runtime: MotionRuntime
     static_root: Path
+    expression_mapping: dict
 
     def log_message(self, format: str, *args) -> None:
         """Keep the console useful while the browser polls animation state at 60 Hz."""
@@ -168,6 +223,7 @@ class ViewerRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {
                 "codes": self.runtime.motion.known_codes(),
                 "decision_path": str(Path(DECISION_STATE_PATH).resolve()),
+                "expression_mapping": self.expression_mapping,
             })
             return
         super().do_GET()
@@ -231,6 +287,18 @@ def _open_browser(browser_url: str) -> None:
         print(f"[robot-viewer] 自动打开浏览器失败：{exc}；请手动打开上述地址")
 
 
+def _load_expression_mapping() -> dict:
+    """Load the single source of truth consumed by both archive and browser."""
+    try:
+        mapping = json.loads(EXPRESSION_MAPPING_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"无法读取表情映射 {EXPRESSION_MAPPING_PATH}: {exc}") from exc
+    required = {"display", "sequence_definitions", "motion_mappings"}
+    if not isinstance(mapping, dict) or not required <= mapping.keys():
+        raise SystemExit(f"表情映射格式无效: {EXPRESSION_MAPPING_PATH}")
+    return mapping
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="基于 robot_viewer 的邦布运动查看器")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机）")
@@ -249,6 +317,7 @@ def main() -> None:
         raise SystemExit(f"找不到机器人 URDF: {HEAD_ASSET_ROOT / 'small_head_ear.urdf'}")
 
     ViewerRequestHandler.static_root = VIEWER_DIST
+    ViewerRequestHandler.expression_mapping = _load_expression_mapping()
     ViewerRequestHandler.runtime = MotionRuntime(
         args.fixed_code, enable_face_target=not args.disable_face_target
     )
