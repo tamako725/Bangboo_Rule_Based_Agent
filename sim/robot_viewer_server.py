@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Serve the Bangboo robot_viewer motion preview without Isaac Sim.
+
+The browser renders the existing URDF, while this process keeps ownership of
+the validated Python BVH motion library and the spatial-attention overlay.
+It is deliberately kinematic: unlike Isaac Sim it does not add PhysX/PD lag.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+from urllib.parse import unquote, urlparse
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import numpy as np
+
+from sim.action_motion_library import ActionMotionLibrary
+from sim.bvh_motion import JOINT_NAMES
+from sim.decision_command_io import DECISION_STATE_PATH, DecisionReader
+from sim.spatial_attention import SpatialAttentionController
+
+
+VIEWER_DIST = REPO_ROOT / "sim" / "robot_viewer" / "dist"
+HEAD_ASSET_ROOT = REPO_ROOT / "sim" / "assets" / "small_head_ear"
+EMOTION_ASSET_ROOT = REPO_ROOT / "sim" / "assets" / "emotion_frames"
+DEFAULT_FACE_TARGET = (0.65, 0.0, 0.48)
+FACE_CENTER_LOCAL = np.array((0.095, -0.015, 0.161), dtype=np.float64)
+FACE_TARGET_BOUNDS = ((0.25, 1.50), (-0.80, 0.80), (0.15, 1.20))
+
+
+class MotionRuntime:
+    """Thread-safe adapter from the decision JSON file to joint targets."""
+
+    def __init__(self, fixed_code: str | None, enable_face_target: bool):
+        self.motion = ActionMotionLibrary()
+        self.reader = DecisionReader()
+        self.attention = SpatialAttentionController(enabled=enable_face_target)
+        self.fixed_code = fixed_code
+        self.manual_code: str | None = fixed_code
+        self.enable_face_target = enable_face_target
+        self.face_target = np.array(DEFAULT_FACE_TARGET, dtype=np.float64)
+        self.started_at = monotonic()
+        self.lock = Lock()
+
+        if fixed_code and fixed_code not in self.motion.known_codes():
+            raise ValueError(f"未知动作码: {fixed_code}")
+
+    def set_manual_code(self, code: str | None) -> str | None:
+        with self.lock:
+            if self.fixed_code:
+                return self.fixed_code
+            if code is not None and code not in self.motion.known_codes():
+                raise ValueError(f"未知动作码: {code}")
+            self.manual_code = code
+            return self.manual_code
+
+    def _update_face_target(self, decision: dict) -> None:
+        scripted = decision.get("face_target")
+        if scripted is None:
+            return
+        try:
+            if len(scripted) != 3:
+                return
+            values = [
+                min(max(float(value), lower), upper)
+                for value, (lower, upper) in zip(scripted, FACE_TARGET_BOUNDS)
+            ]
+        except (TypeError, ValueError):
+            return
+        self.face_target = np.array(values, dtype=np.float64)
+
+    def sample(self) -> dict:
+        with self.lock:
+            now = monotonic() - self.started_at
+            decision = self.reader.read()
+            self._update_face_target(decision)
+            source_code = decision.get("action_code", "M4U0I0E1")
+            code = self.fixed_code or self.manual_code or source_code
+
+            pose_modifier = None
+            if self.enable_face_target:
+                # The web viewer keeps its base at the origin, matching this
+                # simplified form of Isaac's face_target_vector_in_base().
+                self.attention.update_target_vector(self.face_target - FACE_CENTER_LOCAL, now)
+                pose_modifier = self.attention.modify_pose
+
+            targets = self.motion.get_targets(code, now, pose_modifier=pose_modifier)
+            active_code = self.motion.active_code or code
+            context = self.motion.playback_context(now)
+            return {
+                "targets": [float(value) for value in targets],
+                "joint_names": JOINT_NAMES,
+                "requested_code": code,
+                "source_code": source_code,
+                "active_code": active_code,
+                "target_code": self.motion.target_code or code,
+                "phase": self.motion.phase,
+                "phase_cn": self.motion.phase_cn,
+                "kind_cn": self.motion.motion_kind_cn(active_code),
+                "frame": context.get("frame"),
+                "face_target": self.face_target.tolist() if self.enable_face_target else None,
+                "attention": self.attention.debug_state(),
+                "manual_code": self.manual_code,
+                "fixed_code": self.fixed_code,
+                "decision_path": str(Path(DECISION_STATE_PATH).resolve()),
+            }
+
+
+class ViewerRequestHandler(SimpleHTTPRequestHandler):
+    """Serve the Vite build and the local motion/asset endpoints."""
+
+    runtime: MotionRuntime
+    static_root: Path
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path == "/api/motion":
+            self._send_json(HTTPStatus.OK, self.runtime.sample())
+            return
+        if path == "/api/config":
+            self._send_json(HTTPStatus.OK, {
+                "codes": self.runtime.motion.known_codes(),
+                "decision_path": str(Path(DECISION_STATE_PATH).resolve()),
+            })
+            return
+        super().do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802
+        if urlparse(self.path).path != "/api/control":
+            self.send_error(HTTPStatus.NOT_FOUND, "Unknown API endpoint")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            code = payload.get("manual_code")
+            if code is not None and not isinstance(code, str):
+                raise ValueError("manual_code 必须是动作码或 null")
+            active = self.runtime.set_manual_code(code)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        self._send_json(HTTPStatus.OK, {"manual_code": active})
+
+    def translate_path(self, path: str) -> str:
+        requested = unquote(urlparse(path).path)
+        if requested.startswith("/bangboo-assets/"):
+            candidate = (HEAD_ASSET_ROOT / requested.removeprefix("/bangboo-assets/")).resolve()
+            if candidate == HEAD_ASSET_ROOT or HEAD_ASSET_ROOT in candidate.parents:
+                return str(candidate)
+        if requested.startswith("/bangboo-emotions/"):
+            candidate = (EMOTION_ASSET_ROOT / requested.removeprefix("/bangboo-emotions/")).resolve()
+            if candidate == EMOTION_ASSET_ROOT or EMOTION_ASSET_ROOT in candidate.parents:
+                return str(candidate)
+
+        relative = Path(requested.lstrip("/") or "index.html")
+        candidate = (self.static_root / relative).resolve()
+        if candidate == self.static_root or self.static_root in candidate.parents:
+            return str(candidate)
+        return str(self.static_root / "index.html")
+
+    def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="基于 robot_viewer 的邦布运动查看器")
+    parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机）")
+    parser.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
+    parser.add_argument("--fixed-code", help="固定播放一个动作码，不读取决策文件")
+    parser.add_argument("--disable-face-target", action="store_true", help="关闭空间注视叠加")
+    args = parser.parse_args()
+
+    if not VIEWER_DIST.is_dir():
+        raise SystemExit(
+            "找不到 sim/robot_viewer/dist。请先执行：\n"
+            "  cd sim/robot_viewer && pnpm install && pnpm build"
+        )
+    if not (HEAD_ASSET_ROOT / "small_head_ear.urdf").is_file():
+        raise SystemExit(f"找不到机器人 URDF: {HEAD_ASSET_ROOT / 'small_head_ear.urdf'}")
+
+    ViewerRequestHandler.static_root = VIEWER_DIST
+    ViewerRequestHandler.runtime = MotionRuntime(
+        args.fixed_code, enable_face_target=not args.disable_face_target
+    )
+    server = ThreadingHTTPServer((args.host, args.port), ViewerRequestHandler)
+    print(f"[robot-viewer] 打开 http://{args.host}:{args.port}")
+    print(f"[robot-viewer] 决策文件: {Path(DECISION_STATE_PATH).resolve()}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[robot-viewer] 已停止")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

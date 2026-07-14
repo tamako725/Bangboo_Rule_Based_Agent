@@ -47,6 +47,43 @@
 | `replay_decision_driver.py` | 回放驱动（剧本模式/手动动作码模式） |
 | `interactive_driver.py` | 交互式驱动（终端按键实时切换动作） |
 | `bangboo_head_sim.py` | Isaac Sim 仿真主脚本 |
+| `robot_viewer_server.py` | 基于浏览器 robot_viewer 的运动查看服务；无需 Isaac Sim |
+
+## 浏览器运动查看器（无需 Isaac Sim）
+
+`robot_viewer` 负责加载 `small_head_ear.urdf` 和渲染，Python 服务仍沿用现有
+`ActionMotionLibrary` 与 `SpatialAttentionController`；动作码、渐入/循环/渐出、
+动作切换、人脸注视和 `yaw_link` 上的表情屏均与 Isaac Sim 同步。此模式是**运动学查看**，
+不包含 Isaac 的 PhysX/PD 跟踪滞后。
+
+首次构建前端（只需一次；本机只有 Node.js 时可直接使用 `npx`）：
+
+```bash
+cd sim/robot_viewer
+npx --yes pnpm@9.15.9 install --frozen-lockfile
+npx --yes pnpm@9.15.9 build
+cd ../..
+```
+
+启动服务：
+
+```bash
+python sim/robot_viewer_server.py
+```
+
+浏览器打开 `http://127.0.0.1:8765`。此页面是邦布专用播放器：自动加载邦布 URDF、
+表情屏与动作面板，不提供普通 robot_viewer 的文件加载、模型图、Joints 或 Editor 界面；
+默认轮询 `bombu_decision_state.json`，可与任何现有写端并行运行：
+
+```bash
+python sim/replay_decision_driver.py --loop
+# 或 python sim/interactive_driver.py
+# 或 python bombu_live_demo.py
+```
+
+右上角“邦布运动查看器”面板可手动选择任意动作码；选“跟随决策 JSON”会恢复命令文件的
+实时跟随。`--fixed-code M2U1I1E1` 可固定查看一个动作，
+`--disable-face-target` 可关闭空间注视叠加。
 
 ## 使用
 
@@ -99,6 +136,22 @@ python sim/bangboo_head_sim.py --disable_face_target
   `Q/E` 上下移动、`C` 恢复启动坐标，每次移动 `0.05m`。
 - 动作面板默认放在 Isaac 右侧工具区；可用 `BOMBU_HUD_X`、`BOMBU_HUD_Y` 调整浮窗位置，
   或设置 `BOMBU_DISABLE_HUD=1` 关闭浮窗。
+
+### 面部表情显示屏
+
+仿真会在 `yaw_link` 的面部局部坐标放置一块非物理的自发光屏幕。屏幕每次更新都直接跟随
+PhysX 读取的 `yaw_link` 位姿，因此会随头部的俯仰、横滚和偏航一起移动，不会落在地面。
+屏幕使用 `Bangboo_Head-main/assets/emotion/邦布面部表情Lottie动画/` 中的 Lottie 资产：
+
+```bash
+# 首次运行，或更新 Lottie 文件后执行一次；需要本机安装 Google Chrome/Chromium
+python sim/prepare_face_emotions.py
+```
+
+该命令将 7 组 Lottie 动画离线渲染为每组 16 张 PNG（4 FPS），存入
+`sim/assets/emotion_frames/`。该目录是可再生缓存，不纳入 Git。运行仿真时按实际播放的
+`action_code` 切换：M4 待机→常态、M4 睡眠→犯困、M1/M2 警觉→认真、M2/M3 正向互动→开心/
+激动、M3 负向触摸→委屈，`SAFETY_OVERRIDE`→晕。
 
 空间动作采用运行时逻辑切分，不改写原 BVH。当前人工确认的局部帧边界如下：
 

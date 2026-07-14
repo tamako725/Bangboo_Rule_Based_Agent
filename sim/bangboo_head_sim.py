@@ -65,6 +65,7 @@ from isaaclab.assets import Articulation, ArticulationCfg  # noqa: E402
 from isaaclab.actuators import ImplicitActuatorCfg  # noqa: E402
 from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg  # noqa: E402
 from isaaclab.utils import math as math_utils  # noqa: E402
+from pxr import Gf, Sdf, UsdGeom, UsdShade  # noqa: E402
 
 from decision_engine import ACTION_NAMES  # noqa: E402
 from sim.bvh_motion import JOINT_NAMES, JOINT_NEUTRAL  # noqa: E402
@@ -73,6 +74,7 @@ from sim.decision_command_io import DecisionReader, DECISION_STATE_PATH  # noqa:
 from sim.spatial_attention import SpatialAttentionController  # noqa: E402
 
 DEFAULT_USD = os.path.join(REPO_ROOT, "sim", "assets", "small_head_ear", "usd", "small_head_ear.usd")
+FACE_EMOTION_ROOT = os.path.join(REPO_ROOT, "sim", "assets", "emotion_frames")
 DLINE_STATE_PATH = os.environ.get("BOMBU_DLINE_STATE_PATH", "bombu_dline_state.json")
 SIM_KEYBOARD_TOUCH_ENABLED = os.environ.get("BOMBU_SIM_KEYBOARD_TOUCH", "0") == "1"
 KEYBOARD_TOUCH_HOLD_SECONDS = float(os.environ.get("BOMBU_KEYBOARD_TOUCH_HOLD_SECONDS", "1.0"))
@@ -96,6 +98,39 @@ FACE_TARGET_BOUNDS = (
     (-0.80, 0.80),
     (0.15, 1.20),
 )
+
+# The screen sits just in front of yaw_link's face-center area.  These dimensions
+# preserve the supplied Lottie 2200:900 aspect ratio and are expressed in yaw_link
+# local coordinates, so the display follows all neck rotations.
+FACE_SCREEN_WIDTH = 0.148
+FACE_SCREEN_HEIGHT = FACE_SCREEN_WIDTH * 900.0 / 2200.0
+# Lower the face plate by half of its own width, then lift it back 6 cm and
+# move it 2 cm toward local -X. The mount rotates around the display center.
+FACE_SCREEN_CENTER_LOCAL = (0.085, 0.0, 0.050 - FACE_SCREEN_WIDTH / 2.0 + 0.060)
+FACE_SCREEN_Y_ROTATION_DEG = -25.0
+
+
+def face_emotion_for_action(code):
+    """Map the 32 decision actions and two overrides to supplied facial assets."""
+    if code == "SAFETY_OVERRIDE":
+        return "dizzy"
+    if code == "COMMAND_STOP":
+        return "serious"
+    if code == "M4U0I0E0" or code == "M4U1I1E0":
+        return "sleepy"
+    if str(code).startswith("M4"):
+        return "normal"
+    if str(code).startswith("M3"):
+        if "U0I1E1" in code:
+            return "excited"
+        return "happy" if "U0" in code else "sad"
+    if str(code).startswith("M2"):
+        if "U0I1E1" in code:
+            return "excited"
+        return "happy" if "U0" in code else "serious"
+    if str(code).startswith("M1"):
+        return "serious" if "U1" in code else "normal"
+    return "normal"
 
 NO_TOUCH_STATE = {
     "touch_detected": False,
@@ -675,6 +710,176 @@ class ActionInfoPanel:
         self._events.text = f"{self._labels['events']}: {_hud_text(debug.get('events'), 100, self._labels['none'])}"
 
 
+class FaceDisplay:
+    """A non-physical emissive screen rigidly tracked from PhysX yaw_link pose."""
+
+    def __init__(self, stage, robot):
+        self._texture_file_attr = None
+        self._world_translate = None
+        self._world_orient = None
+        self._frames_by_emotion = self._load_frames()
+        self._fps = self._load_fps()
+        self._active_emotion = None
+        self._emotion_started_at = 0.0
+        self._last_frame_path = None
+        if not self._frames_by_emotion:
+            print(
+                "[face-display] no rendered emotion frames; run: "
+                "python sim/prepare_face_emotions.py",
+                flush=True,
+            )
+            return
+
+        try:
+            self._yaw_body_index = robot.body_names.index("yaw_link")
+        except ValueError:
+            print("[face-display] yaw_link body not found; display disabled", flush=True)
+            return
+
+        # Do not parent below the imported joint hierarchy.  Those prims are rewritten
+        # by PhysX/Fabric during simulation and did not inherit the displayed body pose.
+        # Instead, keep an ordinary world Xform and copy yaw_link's measured pose into it.
+        root_path = "/World/FaceDisplay"
+        root = UsdGeom.Xform.Define(stage, root_path)
+        root_xform = UsdGeom.Xformable(root.GetPrim())
+        self._world_translate = root_xform.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble)
+        self._world_orient = root_xform.AddOrientOp(UsdGeom.XformOp.PrecisionDouble)
+        mount_path = root_path + "/Mount"
+        mount = UsdGeom.Xform.Define(stage, mount_path)
+        mount_xform = UsdGeom.Xformable(mount.GetPrim())
+        mount_xform.AddTranslateOp().Set(Gf.Vec3d(*FACE_SCREEN_CENTER_LOCAL))
+        mount_xform.AddRotateYOp().Set(FACE_SCREEN_Y_ROTATION_DEG)
+        self._create_bezel(stage, mount_path)
+        self._texture_file_attr = self._create_screen(stage, mount_path)
+        self._sync_pose(robot)
+        print(f"[face-display] tracking PhysX yaw_link body index {self._yaw_body_index}", flush=True)
+
+    @staticmethod
+    def _load_manifest():
+        manifest_path = os.path.join(FACE_EMOTION_ROOT, "manifest.json")
+        try:
+            with open(manifest_path, encoding="utf-8") as stream:
+                return json.load(stream)
+        except (OSError, ValueError):
+            return {}
+
+    def _load_frames(self):
+        manifest = self._load_manifest()
+        animations = manifest.get("animations", {})
+        frames = {}
+        for emotion, relative_paths in animations.items():
+            paths = [os.path.join(FACE_EMOTION_ROOT, path) for path in relative_paths]
+            if paths and all(os.path.exists(path) for path in paths):
+                frames[emotion] = paths
+        return frames
+
+    def _load_fps(self):
+        fps = self._load_manifest().get("fps", 4.0)
+        try:
+            return max(float(fps), 0.1)
+        except (TypeError, ValueError):
+            return 4.0
+
+    @staticmethod
+    def _create_black_material(stage, material_path):
+        material = UsdShade.Material.Define(stage, material_path)
+        shader = UsdShade.Shader.Define(stage, material_path + "/Shader")
+        shader.CreateIdAttr("UsdPreviewSurface")
+        shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.01, 0.01, 0.01))
+        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.35)
+        material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+        return material
+
+    def _create_bezel(self, stage, root_path):
+        bezel = UsdGeom.Cube.Define(stage, root_path + "/Bezel")
+        bezel.CreateSizeAttr(1.0)
+        width = FACE_SCREEN_WIDTH + 0.012
+        height = FACE_SCREEN_HEIGHT + 0.012
+        xform = UsdGeom.Xformable(bezel.GetPrim())
+        xform.AddScaleOp().Set(Gf.Vec3f(0.006, width, height))
+        UsdShade.MaterialBindingAPI(bezel.GetPrim()).Bind(
+            self._create_black_material(stage, root_path + "/BezelMaterial")
+        )
+
+    @staticmethod
+    def _create_screen(stage, root_path):
+        screen = UsdGeom.Mesh.Define(stage, root_path + "/Screen")
+        half_width = FACE_SCREEN_WIDTH / 2.0
+        half_height = FACE_SCREEN_HEIGHT / 2.0
+        # Winding gives the visible surface a +X normal, the robot's forward direction.
+        screen.CreatePointsAttr([
+            Gf.Vec3f(0.0035, -half_width, -half_height),
+            Gf.Vec3f(0.0035, half_width, -half_height),
+            Gf.Vec3f(0.0035, half_width, half_height),
+            Gf.Vec3f(0.0035, -half_width, half_height),
+        ])
+        screen.CreateFaceVertexCountsAttr([4])
+        screen.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+        st = UsdGeom.PrimvarsAPI(screen).CreatePrimvar(
+            "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.faceVarying
+        )
+        st.Set([Gf.Vec2f(0.0, 0.0), Gf.Vec2f(1.0, 0.0), Gf.Vec2f(1.0, 1.0), Gf.Vec2f(0.0, 1.0)])
+
+        material_path = root_path + "/ScreenMaterial"
+        material = UsdShade.Material.Define(stage, material_path)
+        shader = UsdShade.Shader.Define(stage, material_path + "/PreviewSurface")
+        shader.CreateIdAttr("UsdPreviewSurface")
+        texture = UsdShade.Shader.Define(stage, material_path + "/EmotionTexture")
+        texture.CreateIdAttr("UsdUVTexture")
+        texture_file = texture.CreateInput("file", Sdf.ValueTypeNames.Asset)
+        texture.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
+        texture.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("clamp")
+        texture.CreateInput("wrapT", Sdf.ValueTypeNames.Token).Set("clamp")
+        reader = UsdShade.Shader.Define(stage, material_path + "/PrimvarReader")
+        reader.CreateIdAttr("UsdPrimvarReader_float2")
+        reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("st")
+        reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+        texture.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+            reader.ConnectableAPI(), "result"
+        )
+        texture.CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
+        shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
+            texture.ConnectableAPI(), "rgb"
+        )
+        shader.CreateInput("emissiveColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
+            texture.ConnectableAPI(), "rgb"
+        )
+        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.45)
+        material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+        UsdShade.MaterialBindingAPI(screen.GetPrim()).Bind(material)
+        return texture_file
+
+    def _sync_pose(self, robot):
+        """Copy the yaw-link world pose so the screen stays on its face."""
+        if self._world_translate is None or self._world_orient is None:
+            return
+        position = robot.data.body_pos_w[0, self._yaw_body_index].detach().cpu().tolist()
+        quaternion = robot.data.body_quat_w[0, self._yaw_body_index].detach().cpu().tolist()
+        self._world_translate.Set(Gf.Vec3d(*position))
+        self._world_orient.Set(
+            Gf.Quatd(quaternion[0], Gf.Vec3d(quaternion[1], quaternion[2], quaternion[3]))
+        )
+
+    def update(self, robot, action_code, sim_time):
+        if self._texture_file_attr is None:
+            return
+        self._sync_pose(robot)
+        emotion = face_emotion_for_action(action_code)
+        if emotion not in self._frames_by_emotion:
+            emotion = "normal"
+        if emotion != self._active_emotion:
+            self._active_emotion = emotion
+            self._emotion_started_at = sim_time
+            self._last_frame_path = None
+            print(f"[face-display] emotion -> {emotion} ({action_code})", flush=True)
+        frames = self._frames_by_emotion[emotion]
+        frame_index = int((sim_time - self._emotion_started_at) * self._fps) % len(frames)
+        frame_path = frames[frame_index]
+        if frame_path != self._last_frame_path:
+            self._texture_file_attr.Set(Sdf.AssetPath(frame_path))
+            self._last_frame_path = frame_path
+
+
 def build_scene(usd_path):
     robot_cfg = ArticulationCfg(
         prim_path="/World/BangbooHead",
@@ -753,6 +958,7 @@ def main():
         visible=face_target_enabled and not args_cli.headless,
     )
     sim.reset()
+    face_display = FaceDisplay(sim.stage, robot)
     if not args_cli.headless:
         hide_simulation_settings_window()
 
@@ -850,6 +1056,7 @@ def main():
             targets = motion_lib.get_targets(
                 code, sim_time, pose_modifier=pose_modifier
             )  # (7,) JOINT_NAMES顺序
+            face_display.update(robot, motion_lib.active_code or code, sim_time)
             for our_idx, isaac_idx in enumerate(index_map):
                 joint_targets_isaac[0, isaac_idx] = float(targets[our_idx])
 
