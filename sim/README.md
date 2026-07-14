@@ -45,7 +45,7 @@ python sim/robot_viewer_server.py
 
 `M4U0I0E0`（睡觉）只循环 `sleepy/frame_07–14`；`M4U0I1E0`（半梦半醒）循环完整的 `sleepy/frame_00–15`。
 
-`assets/emotion_frames/` 是 PNG 源帧元数据；动作级归档位于 `assets/emotion/`，目录格式与 `assets/motion/` 相同。当前 `M1U0I1E0`（温和找人）在两个睁眼 BVH 区间循环 `dizzy/frame_00–03` 的圆环尺寸变化序列，并在中间使用闭眼状态；`M4U0I0E0`（睡觉）归档 `sleepy/frame_07–14`，`M4U0I1E0`（半梦半醒）归档 `sleepy/frame_00–15`。可用 `python sim/verify_emotion_library.py` 校验归档帧与源帧一致。
+`assets/emotion_frames/` 是 PNG 源帧元数据；动作级归档位于 `assets/emotion/`，目录格式与 `assets/motion/` 相同。所有动作映射都只能引用元数据的连续帧区间。当前 `M1U0I1E0`（温和找人）在两个睁眼 BVH 区间循环 `dizzy/frame_00–03` 的圆环尺寸变化序列，中间循环 `sleepy/frame_07–14` 的闭眼条形序列；`M4U0I0E0`（睡觉）归档 `sleepy/frame_07–14`，`M4U0I1E0`（半梦半醒）归档 `sleepy/frame_00–15`。可用 `python sim/verify_emotion_library.py` 校验归档帧与源帧一致。
 
 `M1U0I1E0`（温和找人）是首个 BVH 帧绑定示例：其专属动画只播放有效的 `0–141` 帧，并将屏幕严格同步为 `0–32: m1_search_open`、`33–51: m1_search_closed`、`52–141: m1_search_open`。配置见 `BVH_FRAME_FACE_TIMELINES`；查看器状态栏会显示当前同步的 BVH 帧号。
 

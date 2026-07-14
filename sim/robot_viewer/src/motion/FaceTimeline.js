@@ -156,8 +156,8 @@ const dizzy = registerSourceSequence('dizzy', [
     transition(rings({ geometry: { radiusY: 79 } })), key(rings()), key(rings()), key(rings()), key(rings()),
 ]);
 
-// 用户提供的 M1U0I1E0 专属资料：睁眼段循环 dizzy 的原始圆环尺寸变化，
-// 33–51 为镜像对称的两条闭眼条形。
+// 用户提供的 M1U0I1E0 专属资料：睁眼段循环 dizzy 的连续圆环变化帧，
+// 33–51 循环 sleepy 的连续闭眼条形帧；不引用孤立表情帧。
 const m1SearchOpen = atomicFrame(rings(), { sourceCategory: 'M1U0I1E0', sourceFrame: 'open' });
 const m1SearchClosed = atomicFrame(bars(), { sourceCategory: 'M1U0I1E0', sourceFrame: 'closed' });
 
@@ -210,7 +210,7 @@ export const BVH_FRAME_FACE_TIMELINES = Object.freeze({
         sourceFrameCount: 142,
         segments: Object.freeze([
             Object.freeze({ startFrame: 0, endFrame: 32, frames: Object.freeze(['dizzy_00', 'dizzy_01', 'dizzy_02', 'dizzy_03']) }),
-            Object.freeze({ startFrame: 33, endFrame: 51, frame: 'm1_search_closed' }),
+            Object.freeze({ startFrame: 33, endFrame: 51, frames: Object.freeze(['sleepy_07', 'sleepy_08', 'sleepy_09', 'sleepy_10', 'sleepy_11', 'sleepy_12', 'sleepy_13', 'sleepy_14']) }),
             Object.freeze({ startFrame: 52, endFrame: 141, frames: Object.freeze(['dizzy_00', 'dizzy_01', 'dizzy_02', 'dizzy_03']) }),
         ]),
     }),

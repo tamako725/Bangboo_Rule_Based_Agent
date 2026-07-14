@@ -10,6 +10,6 @@ python sim/verify_emotion_library.py
 
 当前已归档：
 
-- `M1-U0-I1-E0 温和找人`：BVH 帧绑定的 `dizzy/frame_00–03` 睁眼圆环变化序列、闭眼、再睁眼；
+- `M1-U0-I1-E0 温和找人`：BVH 帧绑定的 `dizzy/frame_00–03` 睁眼圆环变化序列、`sleepy/frame_07–14` 闭眼条形序列、再睁眼；
 - `M4-U0-I0-E0 睡觉`：`sleepy/frame_07–14` 循环；
 - `M4-U0-I1-E0 半梦半醒`：`sleepy/frame_00–15` 循环。

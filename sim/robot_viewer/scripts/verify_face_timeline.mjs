@@ -41,7 +41,7 @@ assert.equal(timeline.FACE_ATOMIC_FRAMES.sad_04.eyes[0].geometry.startDeg, 20);
 assert.equal(timeline.FACE_ATOMIC_FRAMES.sad_04.eyes[0].geometry.endDeg, 160);
 
 const closed = timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 33 });
-assert.equal(closed?.key, 'm1_search_closed');
+assert.equal(closed?.key, 'sleepy_07');
 assert.equal(closed.frame.eyes.length, 2);
 assert.equal(closed.frame.eyes[0].mirror, false, '闭眼左条不可被镜像后二次翻转');
 assert.equal(closed.frame.eyes[1].mirror, false, '闭眼右条不可被镜像');
@@ -53,6 +53,8 @@ assert.equal(Math.abs(closed.frame.eyes[0].rotationDeg), Math.abs(closed.frame.e
 assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 0 })?.key, 'dizzy_00');
 assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 3 })?.key, 'dizzy_03');
 assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 4 })?.key, 'dizzy_00');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 40 })?.key, 'sleepy_14');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 41 })?.key, 'sleepy_07');
 assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 52 })?.key, 'dizzy_00');
 
 console.log('face timeline source-sequence checks passed');
