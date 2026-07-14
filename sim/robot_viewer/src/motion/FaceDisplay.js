@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { FACE_ATOMIC_FRAMES, FACE_CANVAS, FACE_PRIMITIVES, atomicFrameAt, frameFaceAt, timelineForAction } from './FaceTimeline.js';
 
 const FACE_SCREEN_WIDTH = 0.148;
-const FACE_SCREEN_HEIGHT = FACE_SCREEN_WIDTH * 900 / 2200;
+// 物理屏幕和 Canvas 必须使用同一宽高比，避免图元在三维屏上再次拉伸。
+const FACE_SCREEN_HEIGHT = FACE_SCREEN_WIDTH * FACE_CANVAS.height / FACE_CANVAS.width;
 const FACE_SCREEN_CENTER = [0.085, 0.0, 0.050 - FACE_SCREEN_WIDTH / 2 + 0.060];
 const FACE_SCREEN_Y_ROTATION = THREE.MathUtils.degToRad(-25);
 

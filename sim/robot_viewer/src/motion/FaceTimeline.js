@@ -8,13 +8,17 @@
 // 原子帧的 durationMs 决定默认停留时间；动作时间线可写
 // { frame: 'frame_name', durationMs: 80 } 覆盖该时长。
 
-export const FACE_CANVAS = Object.freeze({ width: 1100, height: 450, color: '#b7fc3c' });
+// 原始表情帧的工作分辨率为 640 × 262。所有图元坐标均以此为基准，
+// 不能仅放大画布，否则眼睛会按比例缩小、显示成两条细短亮线。
+export const FACE_CANVAS = Object.freeze({ width: 640, height: 262, color: '#b7fc3c' });
 
 export const FACE_PRIMITIVES = Object.freeze({
-    ring: Object.freeze({ kind: 'ring', radius: 72, lineWidth: 42 }),
-    smileArc: Object.freeze({ kind: 'arc', radius: 82, lineWidth: 42, startDeg: 20, endDeg: 160 }),
-    frownArc: Object.freeze({ kind: 'arc', radius: 82, lineWidth: 42, startDeg: 200, endDeg: 340 }),
-    bar: Object.freeze({ kind: 'bar', width: 140, height: 38 }),
+    // normal/frame_00.png：外径约 164 px、内径约 104 px。
+    ring: Object.freeze({ kind: 'ring', radius: 67, lineWidth: 30 }),
+    smileArc: Object.freeze({ kind: 'arc', radius: 76, lineWidth: 30, startDeg: 20, endDeg: 160 }),
+    frownArc: Object.freeze({ kind: 'arc', radius: 76, lineWidth: 30, startDeg: 200, endDeg: 340 }),
+    // M1U0I1E0 闭眼参考帧：每只眼约 140 px 宽、30 px 高。
+    bar: Object.freeze({ kind: 'bar', width: 140, height: 30 }),
     chevron: Object.freeze({ kind: 'chevron', width: 105, height: 105, lineWidth: 40 }),
     cross: Object.freeze({ kind: 'cross', width: 122, height: 38 }),
 });
@@ -26,7 +30,8 @@ const freezeEye = (eye) => Object.freeze({ x: 0, y: 0, rotationDeg: 0, scale: 1,
  * The left eye mirrors the primitive by default, which turns one chevron into < >.
  */
 export function eyePair(primitive, options = {}) {
-    const { x = 230, y = 0, rotationDeg = 0, scale = 1, left = {}, right = {} } = options;
+    // 原 PNG 中左右眼中心约为 (192, 131) 与 (448, 131)。
+    const { x = 128, y = 0, rotationDeg = 0, scale = 1, left = {}, right = {} } = options;
     return Object.freeze([
         freezeEye({ primitive, x: -x, y, rotationDeg, scale, mirror: true, ...left }),
         freezeEye({ primitive, x, y, rotationDeg, scale, ...right }),
