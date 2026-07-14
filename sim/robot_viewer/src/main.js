@@ -22,10 +22,13 @@ class BangbooViewer {
         this.faceDisplay = null;
         this.paused = false;
         this.requestInFlight = false;
+        this.faceTargetRequest = Promise.resolve();
         this.elements = {
             source: document.querySelector('#source'), playing: document.querySelector('#playing'),
             detail: document.querySelector('#detail'), status: document.querySelector('#status'),
             select: document.querySelector('#action-select'), pause: document.querySelector('#pause'),
+            faceX: document.querySelector('#face-x'), faceY: document.querySelector('#face-y'),
+            faceZ: document.querySelector('#face-z'), faceNote: document.querySelector('#face-target-note'),
         };
         this.setupScene();
         this.setupControls();
@@ -82,6 +85,9 @@ class BangbooViewer {
         });
         this.elements.select.addEventListener('change', () => this.setManualCode(this.elements.select.value || null));
         document.querySelector('#follow').addEventListener('click', () => this.setManualCode(null));
+        document.querySelector('#apply-face-target').addEventListener('click', () => this.setManualFaceTarget());
+        document.querySelector('#follow-face-target').addEventListener('click', () => this.setManualFaceTarget(null));
+        addEventListener('keydown', (event) => this.handleFaceTargetKey(event));
         this.elements.pause.addEventListener('click', () => {
             this.paused = !this.paused;
             this.elements.pause.textContent = this.paused ? '继续显示' : '暂停显示';
@@ -135,6 +141,7 @@ class BangbooViewer {
             this.elements.playing.textContent = `${state.active_code} · ${state.phase_cn}`;
             this.elements.detail.textContent = [state.kind_cn, state.frame == null ? null : `帧 ${Number(state.frame).toFixed(1)}`, state.attention?.mode ? `注视 ${state.attention.mode}` : null].filter(Boolean).join(' · ');
             this.elements.select.value = state.manual_code || '';
+            this.syncFaceTarget(state);
             this.setStatus('实时回放中。');
             this.render();
         } catch (error) {
@@ -147,6 +154,55 @@ class BangbooViewer {
             await this.fetchJSON('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ manual_code: code }) });
             await this.poll();
         } catch (error) { this.setStatus(`动作切换失败：${error.message}`, true); }
+    }
+
+    syncFaceTarget(state) {
+        const target = state.face_target;
+        if (!target) {
+            this.elements.faceNote.textContent = '空间注视已关闭。';
+            return;
+        }
+        // 用户正在输入时不重写数字框；提交后与后端裁剪后的实际值同步。
+        if (document.activeElement !== this.elements.faceX && document.activeElement !== this.elements.faceY && document.activeElement !== this.elements.faceZ) {
+            [this.elements.faceX.value, this.elements.faceY.value, this.elements.faceZ.value] = target.map((value) => Number(value).toFixed(2));
+        }
+        this.elements.faceNote.textContent = state.manual_face_target
+            ? '手动注视覆盖中；点击“跟随决策”恢复 JSON 目标。'
+            : '跟随决策 JSON；未提供目标时使用默认位置。';
+    }
+
+    async setManualFaceTarget(target) {
+        try {
+            const faceTarget = target === null ? null : [
+                Number(this.elements.faceX.value), Number(this.elements.faceY.value), Number(this.elements.faceZ.value),
+            ];
+            if (faceTarget && faceTarget.some((value) => !Number.isFinite(value))) throw new Error('请填写有效的 X、Y、Z 坐标。');
+            // 键盘长按会连续产生 keydown 事件；串行发送可以保持位置增量的顺序。
+            this.faceTargetRequest = this.faceTargetRequest.catch(() => {}).then(async () => {
+                await this.fetchJSON('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ face_target: faceTarget }) });
+                await this.poll();
+            });
+            await this.faceTargetRequest;
+        } catch (error) { this.setStatus(`人脸目标设置失败：${error.message}`, true); }
+    }
+
+    handleFaceTargetKey(event) {
+        if (event.ctrlKey || event.metaKey || event.altKey || ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+        const step = 0.05;
+        const delta = {
+            w: [step, 0, 0], s: [-step, 0, 0],
+            a: [0, step, 0], d: [0, -step, 0],
+            q: [0, 0, step], e: [0, 0, -step],
+        }[event.key.toLowerCase()];
+        if (!delta) return;
+        event.preventDefault();
+        const inputs = [this.elements.faceX, this.elements.faceY, this.elements.faceZ];
+        const target = inputs.map((input, index) => {
+            const value = (Number(input.value) || 0) + delta[index];
+            return Math.min(Number(input.max), Math.max(Number(input.min), value));
+        });
+        [this.elements.faceX.value, this.elements.faceY.value, this.elements.faceZ.value] = target.map((value) => value.toFixed(2));
+        this.setManualFaceTarget(target);
     }
 
     async fetchJSON(url, options) {

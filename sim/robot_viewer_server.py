@@ -48,7 +48,10 @@ class MotionRuntime:
         self.fixed_code = fixed_code
         self.manual_code: str | None = fixed_code
         self.enable_face_target = enable_face_target
-        self.face_target = np.array(DEFAULT_FACE_TARGET, dtype=np.float64)
+        # 决策/回放脚本提供的目标与网页操作者的目标分开保存。手动目标存在时
+        # 优先级最高，避免下一次 JSON 轮询立刻把用户的调整覆盖掉。
+        self.scripted_face_target = np.array(DEFAULT_FACE_TARGET, dtype=np.float64)
+        self.manual_face_target: np.ndarray | None = None
         self.started_at = monotonic()
         self.lock = Lock()
 
@@ -64,26 +67,44 @@ class MotionRuntime:
             self.manual_code = code
             return self.manual_code
 
+    @staticmethod
+    def _coerce_face_target(candidate: object) -> np.ndarray:
+        """Validate and clamp a face target expressed in base-frame metres."""
+        if not isinstance(candidate, (list, tuple)) or len(candidate) != 3:
+            raise ValueError("face_target 必须是 [x, y, z] 三个坐标")
+        try:
+            values = [
+                min(max(float(value), lower), upper)
+                for value, (lower, upper) in zip(candidate, FACE_TARGET_BOUNDS)
+            ]
+        except (TypeError, ValueError) as exc:
+            raise ValueError("face_target 的坐标必须是数字") from exc
+        return np.array(values, dtype=np.float64)
+
+    def set_manual_face_target(self, target: object | None) -> list[float] | None:
+        """Set a browser override, or clear it with ``None`` to follow JSON again."""
+        with self.lock:
+            self.manual_face_target = None if target is None else self._coerce_face_target(target)
+            return None if self.manual_face_target is None else self.manual_face_target.tolist()
+
     def _update_face_target(self, decision: dict) -> None:
         scripted = decision.get("face_target")
         if scripted is None:
             return
         try:
-            if len(scripted) != 3:
-                return
-            values = [
-                min(max(float(value), lower), upper)
-                for value, (lower, upper) in zip(scripted, FACE_TARGET_BOUNDS)
-            ]
+            self.scripted_face_target = self._coerce_face_target(scripted)
         except (TypeError, ValueError):
             return
-        self.face_target = np.array(values, dtype=np.float64)
+
+    def _active_face_target(self) -> np.ndarray:
+        return self.manual_face_target if self.manual_face_target is not None else self.scripted_face_target
 
     def sample(self) -> dict:
         with self.lock:
             now = monotonic() - self.started_at
             decision = self.reader.read()
             self._update_face_target(decision)
+            face_target = self._active_face_target()
             source_code = decision.get("action_code", "M4U0I0E1")
             code = self.fixed_code or self.manual_code or source_code
 
@@ -91,7 +112,7 @@ class MotionRuntime:
             if self.enable_face_target:
                 # The web viewer keeps its base at the origin, matching this
                 # simplified form of Isaac's face_target_vector_in_base().
-                self.attention.update_target_vector(self.face_target - FACE_CENTER_LOCAL, now)
+                self.attention.update_target_vector(face_target - FACE_CENTER_LOCAL, now)
                 pose_modifier = self.attention.modify_pose
 
             targets = self.motion.get_targets(code, now, pose_modifier=pose_modifier)
@@ -108,7 +129,10 @@ class MotionRuntime:
                 "phase_cn": self.motion.phase_cn,
                 "kind_cn": self.motion.motion_kind_cn(active_code),
                 "frame": context.get("frame"),
-                "face_target": self.face_target.tolist() if self.enable_face_target else None,
+                "face_target": face_target.tolist() if self.enable_face_target else None,
+                "manual_face_target": (
+                    self.manual_face_target.tolist() if self.enable_face_target and self.manual_face_target is not None else None
+                ),
                 "attention": self.attention.debug_state(),
                 "manual_code": self.manual_code,
                 "fixed_code": self.fixed_code,
@@ -146,14 +170,22 @@ class ViewerRequestHandler(SimpleHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length) or b"{}")
-            code = payload.get("manual_code")
-            if code is not None and not isinstance(code, str):
-                raise ValueError("manual_code 必须是动作码或 null")
-            active = self.runtime.set_manual_code(code)
+            if not isinstance(payload, dict):
+                raise ValueError("控制命令必须是 JSON 对象")
+            result = {}
+            if "manual_code" in payload:
+                code = payload["manual_code"]
+                if code is not None and not isinstance(code, str):
+                    raise ValueError("manual_code 必须是动作码或 null")
+                result["manual_code"] = self.runtime.set_manual_code(code)
+            if "face_target" in payload:
+                result["manual_face_target"] = self.runtime.set_manual_face_target(payload["face_target"])
+            if not result:
+                raise ValueError("控制命令需要 manual_code 或 face_target")
         except (ValueError, json.JSONDecodeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
-        self._send_json(HTTPStatus.OK, {"manual_code": active})
+        self._send_json(HTTPStatus.OK, result)
 
     def translate_path(self, path: str) -> str:
         requested = unquote(urlparse(path).path)

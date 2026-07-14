@@ -12,7 +12,8 @@
     canvas { display:block; width:100vw; height:100vh; }
     .panel { position:fixed; background:rgba(20,23,30,.86); border:1px solid rgba(255,255,255,.13); box-shadow:0 10px 32px rgba(0,0,0,.25); border-radius:14px; backdrop-filter:blur(12px); }
     #viewer-controls { top:18px; left:18px; padding:8px; display:flex; gap:7px; z-index:10; }
-    button, select { border:0; border-radius:8px; padding:8px 10px; background:#303642; color:inherit; cursor:pointer; font:inherit; font-size:13px; }
+    button, select, input { border:0; border-radius:8px; padding:8px 10px; background:#303642; color:inherit; font:inherit; font-size:13px; }
+    button, select { cursor:pointer; }
     button:hover, select:hover { background:#424b5b; }
     button.active { background:#1777e8; }
     #motion-panel { top:18px; right:18px; width:315px; padding:15px; z-index:10; display:grid; gap:10px; }
@@ -22,6 +23,10 @@
     .detail, #status { color:#c6ccd7; font-size:12px; min-height:16px; }
     .actions { display:flex; gap:8px; }
     .actions button { flex:1; }
+    .target-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; }
+    .target-grid label { display:grid; gap:4px; color:#aeb5c2; font-size:11px; }
+    .target-grid input { min-width:0; width:100%; padding:7px; }
+    .target-note { color:#aeb5c2; font-size:11px; line-height:1.4; }
     .primary { background:#1777e8; }
     .error { color:#ff8b85 !important; }
   </style>
@@ -40,6 +45,17 @@
     <div><div class="label">实际播放</div><div id="playing" class="value">—</div><div id="detail" class="detail"></div></div>
     <div><label class="label" for="action-select">手动动作（选择跟随决策恢复实时驱动）</label><select id="action-select"></select></div>
     <div class="actions"><button id="pause" class="primary">暂停显示</button><button id="follow">跟随决策</button></div>
+    <div>
+      <div class="label">人脸目标位置（相对机器人基座，米）</div>
+      <div class="target-grid">
+        <label>X（前）<input id="face-x" type="number" min="0.25" max="1.50" step="0.01" /></label>
+        <label>Y（左/右）<input id="face-y" type="number" min="-0.80" max="0.80" step="0.01" /></label>
+        <label>Z（高）<input id="face-z" type="number" min="0.15" max="1.20" step="0.01" /></label>
+      </div>
+      <div class="actions" style="margin-top:8px"><button id="apply-face-target" class="primary">注视此位置</button><button id="follow-face-target">跟随决策</button></div>
+      <div id="face-target-note" class="target-note">正在读取注视目标…</div>
+      <div class="target-note">快捷键：W/S 前后，A/D 左右，Q/E 上下（每次 5 厘米）。</div>
+    </div>
     <div id="status">正在加载…</div>
   </aside>
   <script type="module" src="/src/main.js"></script>

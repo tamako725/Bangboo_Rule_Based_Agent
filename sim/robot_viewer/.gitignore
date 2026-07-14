@@ -2,7 +2,7 @@
 node_modules/
 
 # Build output
-dist/
+# dist/ is committed: robot_viewer_server.py serves this production bundle.
 build/
 
 # Logs
@@ -27,4 +27,3 @@ Thumbs.db
 
 # Cache
 .cache/
-
