@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import webbrowser
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -148,6 +149,12 @@ class ViewerRequestHandler(SimpleHTTPRequestHandler):
     runtime: MotionRuntime
     static_root: Path
 
+    def log_message(self, format: str, *args) -> None:
+        """Keep the console useful while the browser polls animation state at 60 Hz."""
+        if urlparse(self.path).path == "/api/motion" and len(args) >= 2 and args[1] == "200":
+            return
+        super().log_message(format, *args)
+
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
@@ -215,12 +222,22 @@ class ViewerRequestHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def _open_browser(browser_url: str) -> None:
+    """Open the local viewer without making a missing desktop browser fatal."""
+    try:
+        if not webbrowser.open_new_tab(browser_url):
+            print("[robot-viewer] 未找到可用浏览器；请手动打开上述地址")
+    except Exception as exc:
+        print(f"[robot-viewer] 自动打开浏览器失败：{exc}；请手动打开上述地址")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="基于 robot_viewer 的邦布运动查看器")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机）")
     parser.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
     parser.add_argument("--fixed-code", help="固定播放一个动作码，不读取决策文件")
     parser.add_argument("--disable-face-target", action="store_true", help="关闭空间注视叠加")
+    parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
     args = parser.parse_args()
 
     if not VIEWER_DIST.is_dir():
@@ -236,8 +253,12 @@ def main() -> None:
         args.fixed_code, enable_face_target=not args.disable_face_target
     )
     server = ThreadingHTTPServer((args.host, args.port), ViewerRequestHandler)
-    print(f"[robot-viewer] 打开 http://{args.host}:{args.port}")
+    browser_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    browser_url = f"http://{browser_host}:{args.port}"
+    print(f"[robot-viewer] 打开 {browser_url}")
     print(f"[robot-viewer] 决策文件: {Path(DECISION_STATE_PATH).resolve()}")
+    if not args.no_browser:
+        _open_browser(browser_url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
