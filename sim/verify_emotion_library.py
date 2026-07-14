@@ -18,6 +18,24 @@ def sha256(path: Path) -> str:
 
 def verify_archive(directory: Path) -> None:
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    if "source_frames" in manifest:
+        assert manifest["schema_version"] == 1
+        assert manifest["playback"] == "bvh_frame_bound"
+        for item in manifest["source_frames"]:
+            source_path = SOURCE_ROOT / item["category"] / f"frame_{item['frame']:02d}.png"
+            archived_path = directory / item["file"]
+            assert source_path.is_file(), f"缺少源帧: {source_path}"
+            assert archived_path.is_file(), f"缺少归档帧: {archived_path}"
+            assert sha256(source_path) == sha256(archived_path), f"归档帧不等于源帧: {archived_path}"
+
+        timeline = manifest["bvh"]["timeline"]
+        assert manifest["bvh"]["frame_count"] == 142
+        assert [(item["start_frame"], item["end_frame"], item["face"]) for item in timeline] == [
+            (0, 32, "open.png"), (33, 51, "closed.png"), (52, 141, "open.png"),
+        ]
+        print(f"{manifest['action_code']}: {manifest['action_name']} · BVH 帧绑定 · {len(manifest['source_frames'])} 个表情状态")
+        return
+
     source = manifest["source"]
     frame_numbers = source["frames"]
     archived_frames = manifest["frames"]
@@ -44,12 +62,15 @@ def main() -> None:
     metadata = json.loads((ARCHIVE_ROOT / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["source_frame_library"]["fps"] == 4.0
     expected = {
+        "M1-U0-I1-E0 温和找人": None,
         "M4-U0-I0-E0 睡觉": list(range(7, 15)),
         "M4-U0-I1-E0 半梦半醒": list(range(16)),
     }
     for directory_name, expected_frames in expected.items():
         directory = ARCHIVE_ROOT / directory_name
         verify_archive(directory)
+        if expected_frames is None:
+            continue
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["source"]["frames"] == expected_frames
     print("表情动作归档自检通过")

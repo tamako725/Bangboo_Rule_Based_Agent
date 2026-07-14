@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "action_code": "M1U0I1E0",
+  "action_name": "温和找人",
+  "fps": 24.0,
+  "playback": "bvh_frame_bound",
+  "source_frames": [
+    { "file": "open.png", "category": "normal", "frame": 0 },
+    { "file": "closed.png", "category": "sleepy", "frame": 7 }
+  ],
+  "bvh": {
+    "path": "../../motion/M1-U0-I1-E0 温和找人/邦布M1-U0-I1-E0动画.bvh",
+    "frame_count": 142,
+    "timeline": [
+      { "start_frame": 0, "end_frame": 32, "face": "open.png" },
+      { "start_frame": 33, "end_frame": 51, "face": "closed.png" },
+      { "start_frame": 52, "end_frame": 141, "face": "open.png" }
+    ]
+  }
+}
