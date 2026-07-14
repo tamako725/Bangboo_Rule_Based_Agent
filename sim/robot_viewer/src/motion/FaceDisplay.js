@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FACE_ATOMIC_FRAMES, FACE_CANVAS, FACE_PRIMITIVES, atomicFrameAt, timelineForAction } from './FaceTimeline.js';
+import { FACE_ATOMIC_FRAMES, FACE_CANVAS, FACE_PRIMITIVES, atomicFrameAt, frameFaceAt, timelineForAction } from './FaceTimeline.js';
 
 const FACE_SCREEN_WIDTH = 0.148;
 const FACE_SCREEN_HEIGHT = FACE_SCREEN_WIDTH * 900 / 2200;
@@ -68,14 +68,15 @@ export class FaceDisplay {
         this.drawFrame(FACE_ATOMIC_FRAMES.idle_open);
     }
 
-    update(actionCode) {
+    update(actionCode, playbackContext) {
         if (!this.material) return null;
         if (actionCode !== this.activeAction) {
             this.activeAction = actionCode;
             this.actionStartedAt = performance.now();
             this.lastFrameKey = null;
         }
-        const frame = atomicFrameAt(timelineForAction(actionCode), performance.now() - this.actionStartedAt);
+        const frame = frameFaceAt(actionCode, playbackContext)
+            || atomicFrameAt(timelineForAction(actionCode), performance.now() - this.actionStartedAt);
         if (frame.key !== this.lastFrameKey) {
             this.lastFrameKey = frame.key;
             this.drawFrame(frame.frame);

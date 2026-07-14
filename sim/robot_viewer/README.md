@@ -15,3 +15,5 @@ python sim/robot_viewer_server.py
 
 表情不再从 PNG 帧库加载。请编辑 [src/motion/FaceTimeline.js](src/motion/FaceTimeline.js) 中的
 `FACE_PRIMITIVES`、`FACE_ATOMIC_FRAMES`、`FACE_TRANSITION_SEQUENCES` 和 `ACTION_FACE_TIMELINES`，即可用基础图元编排每个动作码的原子表情帧。过渡帧带有 `role: 'transition'` 标签，且必须以定义的完整顺序连续出现。
+
+如果表情需要和特定 BVH 的帧号严格对齐，请在 `BVH_FRAME_FACE_TIMELINES` 添加该动作码的帧区间。`M1U0I1E0` 已示范：0–32 睁眼、33–51 横条闭眼、52–141 睁眼。

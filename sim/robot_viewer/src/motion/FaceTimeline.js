@@ -69,6 +69,9 @@ export const FACE_ATOMIC_FRAMES = Object.freeze({
     blank: transitionFrame(80, [], 'shy_flash', 2),
     shy_flash_out: transitionFrame(55, eyePair('chevron', { y: 12, scale: 0.58, left: { y: 24 }, right: { y: 0 } }), 'shy_flash', 3),
     sad_arc: atomicFrame(750, eyePair('frownArc', { y: 8, scale: 0.9 })),
+    // M1U0I1E0 的原始屏幕资料中，横条持续19个BVH帧；它是该动作里的稳定
+    // “闭眼搜索”姿态，而不是可被打散的通用眨眼过渡帧。
+    search_eyes_closed: atomicFrame(1, eyePair('bar', { rotationDeg: 2, left: { rotationDeg: -2 } })),
     dizzy_cross: atomicFrame(180, eyePair('cross', { scale: 0.9 })),
     dizzy_cross_tilt: atomicFrame(180, eyePair('cross', { rotationDeg: 12, scale: 0.9 })),
 });
@@ -80,6 +83,20 @@ export const FACE_TRANSITION_SEQUENCES = Object.freeze({
     wary_blink: Object.freeze(['wary_narrow_in', 'wary_blink_closed', 'wary_narrow_out']),
     sleep_peek: Object.freeze(['sleepy_lift_in', 'sleepy_peek', 'sleepy_lift_out']),
     shy_flash: Object.freeze(['shy_flash_in', 'blank', 'shy_flash_out']),
+});
+
+// BVH 本地帧 -> 屏幕原子帧。只有 sourceFrameCount 和 phase 同时匹配时才启用，
+// 防止未来替换动作资产后继续套用过期的表情时序。
+export const BVH_FRAME_FACE_TIMELINES = Object.freeze({
+    M1U0I1E0: Object.freeze({
+        phase: 'single',
+        sourceFrameCount: 142,
+        segments: Object.freeze([
+            Object.freeze({ startFrame: 0, endFrame: 32, frame: 'curious_open' }),
+            Object.freeze({ startFrame: 33, endFrame: 51, frame: 'search_eyes_closed' }),
+            Object.freeze({ startFrame: 52, endFrame: 141, frame: 'curious_open' }),
+        ]),
+    }),
 });
 
 const arrange = (...segments) => Object.freeze(segments.flat());
@@ -116,6 +133,24 @@ export function timelineForAction(actionCode) {
     const timeline = ACTION_FACE_TIMELINES[actionCode] || IDLE;
     assertTransitionOrder(timeline, actionCode || 'default');
     return timeline;
+}
+
+/** Return a frame synchronized to the active BVH segment, or null when none is configured. */
+export function frameFaceAt(actionCode, playbackContext) {
+    const schedule = BVH_FRAME_FACE_TIMELINES[actionCode];
+    if (!schedule || playbackContext?.phase !== schedule.phase || playbackContext?.frame == null) return null;
+    if (playbackContext.frame_count !== schedule.sourceFrameCount) return null;
+    const bvhFrame = Math.floor(playbackContext.frame);
+    const segment = schedule.segments.find(({ startFrame, endFrame }) => bvhFrame >= startFrame && bvhFrame <= endFrame);
+    if (!segment) return null;
+    return {
+        key: segment.frame,
+        frame: FACE_ATOMIC_FRAMES[segment.frame],
+        bvhFrame,
+        source: 'bvh-frame',
+        transitionStep: null,
+        transitionLength: null,
+    };
 }
 
 const entryKey = (entry) => (typeof entry === 'string' ? entry : entry.frame);

@@ -49,6 +49,8 @@ M2U0I1E1: arrange(['happy_arc'], transition('happy_blink'), ['happy_arc'])
 
 旧的 `assets/emotion_frames/` PNG 素材仍暂时保留在仓库中，但查看器已不再加载它们。
 
+`M1U0I1E0`（温和找人）是首个 BVH 帧绑定示例：其专属动画只播放有效的 `0–141` 帧，并将屏幕严格同步为 `0–32: curious_open`、`33–51: search_eyes_closed`、`52–141: curious_open`。配置见 `BVH_FRAME_FACE_TIMELINES`；查看器状态栏会显示当前同步的 BVH 帧号。
+
 页面的“人脸目标位置”可手动输入相对基座的 X（前）、Y（左/右）、Z（高）坐标，立即观察头部注视变化。也可用 `W/S` 前后、`A/D` 左右、`Q/E` 上下微调（每次 5 厘米）。点击“跟随决策”会清除手动覆盖，恢复使用决策 JSON 中的 `face_target`（没有该字段时使用默认目标）。
 
 ## 动作来源

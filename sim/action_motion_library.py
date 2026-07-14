@@ -6,7 +6,7 @@
            M4U0I1E1 安静陪伴
            M2U0I1E1 开心撒娇热烈欢迎  M2U1I0E1 受惊生气抗议
            M2U1I1E0 戒备偷看
-    连贯动画：M1U0I1E1 主动邀请关注  M2U0I0E0 低强度接收
+    连贯动画：M1U0I1E0 温和找人  M1U0I1E1 主动邀请关注  M2U0I0E0 低强度接收
              M2U0I0E1 短促确认      M2U1I1E1 害羞慌张
              M4U1I1E0 装睡偷看
     运行时切分：M2U0I1E0 温柔回应（主段 + 保持 + 独立渐出）
@@ -100,6 +100,12 @@ SINGLE_MOTIONS = {
     "M4U1I1E0": ("M4-U1-I1-E0 装睡偷看", "邦布M4-U1-I1-E0动画.bvh"),
 }
 
+# 单段动画的有效表演帧。M1U0I1E0 的源 BVH 共251帧，但第142帧之后已经是零位
+# 静止填充；只播放0~141帧，保证其本体动作和屏幕表情帧表严格同步。
+TRIMMED_SINGLE_MOTIONS = {
+    "M1U0I1E0": ("", "邦布M1-U0-I1-E0动画.bvh", 142),  # end-exclusive
+}
+
 # 从单一BVH运行时切出的主段和收尾段。主段保持在其末帧，只有动作切换时才播放
 # 独立的渐出段；起止帧各自包含边界帧，保证主段和渐出段连续。
 SPLIT_SINGLE_MOTIONS = {
@@ -112,11 +118,7 @@ SPLIT_SINGLE_MOTIONS = {
 }
 
 # 没有专属动画、复用其他组动画的动作码。
-# M1U0I1E0 的“温和找人”用 M2U0I0E0 的已验证单段 BVH 表现；空间注视帧段
-# 在 spatial_attention.py 中与 M2U0I0E0 同步配置。
-MOTION_ALIASES = {
-    "M1U0I1E0": "M2U0I0E0",
-}
+MOTION_ALIASES = {}
 
 # 姿态用5个"语义角度"描述（度）：[头pitch, 头roll, 头yaw, 耳pitch, 耳roll]
 # 头部三项就是脖子关节角(中性位=0)；耳朵两项是基于URDF零位的左耳语义偏移，
@@ -369,6 +371,15 @@ def _load_motion_groups():
         motions[code] = _AnimatedMotion.single(
             load_bvh_motion(os.path.join(base, file_name), reference=ref)
         )
+    for code, (folder, file_name, end_frame) in TRIMMED_SINGLE_MOTIONS.items():
+        base = os.path.join(MOTION_DIR, folder)
+        full_motion = load_bvh_motion(os.path.join(base, file_name), reference=ref)
+        if not 1 < end_frame <= len(full_motion["targets"]):
+            raise ValueError(f"{code} 的有效表演帧范围无效")
+        trimmed_motion = dict(full_motion)
+        trimmed_motion["targets"] = full_motion["targets"][:end_frame].copy()
+        trimmed_motion["duration"] = len(trimmed_motion["targets"]) / trimmed_motion["fps"]
+        motions[code] = _AnimatedMotion.single(trimmed_motion)
     for code, (folder, file_name, body_end_frame, exit_end_frame) in SPLIT_SINGLE_MOTIONS.items():
         base = os.path.join(MOTION_DIR, folder)
         full_motion = load_bvh_motion(os.path.join(base, file_name), reference=ref)
@@ -746,7 +757,7 @@ if __name__ == "__main__":
               f"crop_seam={m.loop.loop_seam_deg:.2f}deg, period={m.loop.loop_period:.2f}s, "
               f"entry_gap={m.entry_loop_gap_deg:.2f}deg)"
               f" + 渐出{m.exit.duration:.2f}s")
-    for code in SINGLE_MOTIONS:
+    for code in (*SINGLE_MOTIONS, *TRIMMED_SINGLE_MOTIONS):
         m = lib._motions[code]
         print(f"  {code}: 连贯动画{m.entry.duration:.2f}s + 自动回待机")
 
@@ -799,7 +810,7 @@ if __name__ == "__main__":
     assert max_step_urgent <= max(anim_baseline, 12.0), "急停打断存在目标瞬移"
 
     # 单段连贯动画：播完后自动回待机；外部仍保持同一个动作码时不应反复重播。
-    for single_code in SINGLE_MOTIONS:
+    for single_code in (*SINGLE_MOTIONS, *TRIMMED_SINGLE_MOTIONS):
         lib_single = ActionMotionLibrary()
         single_duration = lib_single._motions[single_code].entry.duration
         t, prev = 0.0, None

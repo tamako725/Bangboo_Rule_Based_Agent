@@ -129,6 +129,8 @@ class MotionRuntime:
                 "phase_cn": self.motion.phase_cn,
                 "kind_cn": self.motion.motion_kind_cn(active_code),
                 "frame": context.get("frame"),
+                "frame_count": context.get("frame_count"),
+                "fps": context.get("fps"),
                 "face_target": face_target.tolist() if self.enable_face_target else None,
                 "manual_face_target": (
                     self.manual_face_target.tolist() if self.enable_face_target and self.manual_face_target is not None else None
