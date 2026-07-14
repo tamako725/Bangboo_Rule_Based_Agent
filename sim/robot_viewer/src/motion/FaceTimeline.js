@@ -1,146 +1,218 @@
-// 邦布程序化表情库。
+// 邦布表情原子帧库。
 //
-// 编辑方式：
-// 1. 在 FACE_PRIMITIVES 定义新的基础图元；
-// 2. 用 eyePair() 在 FACE_ATOMIC_FRAMES 组合左右眼（可单独调整位置、旋转、缩放）；
-// 3. 在 ACTION_FACE_TIMELINES 为动作码按顺序排入原子帧。
-//
-// 原子帧的 durationMs 决定默认停留时间；动作时间线可写
-// { frame: 'frame_name', durationMs: 80 } 覆盖该时长。
+// 数据从 assets/emotion_frames 的 640 × 262 原始 PNG 库逐类复核而来。
+// 每个 category 都保留原始 frame_00 → frame_15 的严格顺序（4 FPS）；PNG 只作
+// 校准资料，运行时绘制的是下面的基础图元与每帧独立的左右变换参数。
 
-// 原始表情帧的工作分辨率为 640 × 262。所有图元坐标均以此为基准，
-// 不能仅放大画布，否则眼睛会按比例缩小、显示成两条细短亮线。
 export const FACE_CANVAS = Object.freeze({ width: 640, height: 262, color: '#b7fc3c' });
 
 export const FACE_PRIMITIVES = Object.freeze({
-    // normal/frame_00.png：外径约 164 px、内径约 104 px。
-    ring: Object.freeze({ kind: 'ring', radius: 67, lineWidth: 30 }),
-    smileArc: Object.freeze({ kind: 'arc', radius: 76, lineWidth: 30, startDeg: 20, endDeg: 160 }),
-    frownArc: Object.freeze({ kind: 'arc', radius: 76, lineWidth: 30, startDeg: 200, endDeg: 340 }),
-    // M1U0I1E0 闭眼参考帧：每只眼约 140 px 宽、30 px 高。
-    bar: Object.freeze({ kind: 'bar', width: 140, height: 30 }),
-    chevron: Object.freeze({ kind: 'chevron', width: 105, height: 105, lineWidth: 40 }),
+    ellipseRing: Object.freeze({ kind: 'ellipseRing', radiusX: 67, radiusY: 67, lineWidth: 30 }),
+    ellipseArc: Object.freeze({ kind: 'ellipseArc', radiusX: 67, radiusY: 67, lineWidth: 30, startDeg: 20, endDeg: 160 }),
+    bar: Object.freeze({ kind: 'bar', width: 164, height: 30 }),
+    chevron: Object.freeze({ kind: 'chevron', width: 96, height: 92, lineWidth: 29 }),
     cross: Object.freeze({ kind: 'cross', width: 122, height: 38 }),
 });
 
-const freezeEye = (eye) => Object.freeze({ x: 0, y: 0, rotationDeg: 0, scale: 1, mirror: false, ...eye });
-
-/**
- * A mirrored eye pair. `left` and `right` can override x/y/rotationDeg/scale.
- * The left eye mirrors the primitive by default, which turns one chevron into < >.
- */
-export function eyePair(primitive, options = {}) {
-    // 原 PNG 中左右眼中心约为 (192, 131) 与 (448, 131)。
-    const { x = 128, y = 0, rotationDeg = 0, scale = 1, left = {}, right = {} } = options;
-    return Object.freeze([
-        freezeEye({ primitive, x: -x, y, rotationDeg, scale, mirror: true, ...left }),
-        freezeEye({ primitive, x, y, rotationDeg, scale, ...right }),
-    ]);
-}
-
-const atomicFrame = (durationMs, eyes, metadata = {}) => Object.freeze({
-    durationMs,
-    eyes: Object.freeze(eyes),
-    role: 'key',                 // key: 可停留的关键表情；transition: 只能在过渡序列中播放
-    transition: null,
-    sequenceIndex: null,
+const FRAME_DURATION_MS = 250; // manifest.json 的 fps: 4.0
+const freezeEye = (eye) => Object.freeze({ x: 0, y: 0, rotationDeg: 0, scale: 1, mirror: false, geometry: {}, ...eye });
+const atomicFrame = (eyes, metadata = {}) => Object.freeze({
+    durationMs: FRAME_DURATION_MS,
+    eyes: Object.freeze(eyes.map(freezeEye)),
+    role: 'key',
+    sourceCategory: null,
+    sourceFrame: null,
     ...metadata,
 });
-const transitionFrame = (durationMs, eyes, transition, sequenceIndex) => atomicFrame(durationMs, eyes, {
-    role: 'transition', transition, sequenceIndex,
-});
 
-// 原子帧：每一项都是可被任意动作时间线复用、重排或单独改造的最小表情单位。
+const eye = (primitive, options = {}) => ({ primitive, ...options });
+const pair = (primitive, options = {}) => {
+    const { x = 128, y = 0, geometry = {}, left = {}, right = {} } = options;
+    const build = (sign, side) => eye(primitive, {
+        x: side.x ?? sign * x,
+        y: side.y ?? y,
+        geometry: { ...geometry, ...side.geometry },
+        ...side,
+    });
+    return [build(-1, left), build(1, right)];
+};
+
+// 左右眼默认是独立实例，不自动镜像。仅尖括号的右眼在原始帧中需要镜像。
+const rings = (options = {}) => pair('ellipseRing', options);
+const lowerArcs = ({ geometry = {}, ...options } = {}) => pair('ellipseArc', {
+    x: 135,
+    geometry: { startDeg: 20, endDeg: 160, ...geometry },
+    ...options,
+});
+const upperArcs = ({ geometry = {}, ...options } = {}) => pair('ellipseArc', {
+    x: 136,
+    y: 64,
+    geometry: { startDeg: 200, endDeg: 340, ...geometry },
+    ...options,
+});
+const bars = (options = {}) => {
+    const { angle = 2.8, ...rest } = options;
+    return pair('bar', {
+        x: 136,
+        ...rest,
+        left: { rotationDeg: -angle, ...(rest.left || {}) },
+        right: { rotationDeg: angle, ...(rest.right || {}) },
+    });
+};
+const chevrons = (options = {}) => pair('chevron', {
+    ...options,
+    // 原始 excited 帧为左 >、右 <，而不是左 <、右 >。
+    left: { mirror: false, ...(options.left || {}) },
+    right: { mirror: true, ...(options.right || {}) },
+});
+const crosses = (options = {}) => pair('cross', { x: 125, ...options });
+const blank = () => [];
+
+const sourceFrames = {};
+const registerSourceSequence = (category, specs) => Object.freeze(specs.map((spec, index) => {
+    const key = `${category}_${String(index).padStart(2, '0')}`;
+    sourceFrames[key] = atomicFrame(spec.eyes, {
+        role: spec.role || 'key',
+        sourceCategory: category,
+        sourceFrame: index,
+    });
+    return key;
+}));
+const key = (eyes) => ({ eyes });
+const transition = (eyes) => ({ eyes, role: 'transition' });
+
+// 以下 7 组每项均对应同名 PNG 的帧号。只在原始素材持续改变的区段标 transition，
+// 不再把不同类别的帧拼成臆测的“通用眨眼/小弧形”过渡。
+const normal = registerSourceSequence('normal', [
+    key(rings()), key(rings()), key(rings()), key(rings()), key(rings()),
+    transition(rings({ geometry: { radiusY: 77 } })),
+    transition(rings({ geometry: { radiusX: 74, radiusY: 66 } })),
+    transition(rings({ x: 128.5, geometry: { radiusX: 63, radiusY: 67 } })),
+    key(rings()), key(rings()),
+    transition(rings({ x: 128.5, geometry: { radiusX: 68, radiusY: 69 }, left: { x: -129 } })),
+    transition(rings({ geometry: { radiusY: 64 } })),
+    transition(rings({ geometry: { radiusY: 66 } })),
+    key(rings()), key(rings()), key(rings()),
+]);
+
+const serious = registerSourceSequence('serious', [
+    key(rings()), key(rings()), key(rings()), transition(rings({ geometry: { radiusY: 70 } })),
+    key(lowerArcs()), key(lowerArcs({ y: 3 })), key(lowerArcs({ y: 3 })), key(lowerArcs({ y: 3 })),
+    key(lowerArcs({ y: 3 })), key(lowerArcs({ y: 3 })), key(lowerArcs({ y: 3 })),
+    transition(rings({ geometry: { radiusY: 76 } })), key(rings()), key(rings()), key(rings()), key(rings()),
+]);
+
+const happyMixed = [
+    eye('ellipseArc', { x: -136, y: 64, geometry: { startDeg: 200, endDeg: 340 } }),
+    eye('chevron', { x: 146, y: -19, mirror: true }),
+];
+const happy = registerSourceSequence('happy', [
+    key(rings()), key(rings()), key(rings()),
+    transition(upperArcs()), key(upperArcs()), key(upperArcs({ y: 62, geometry: { radiusY: 69 } })),
+    key(upperArcs({ y: 55, geometry: { radiusY: 76 } })), key(upperArcs({ y: 58, geometry: { radiusY: 72 } })),
+    key(upperArcs({ y: 58, geometry: { radiusY: 72 } })), key(upperArcs({ y: 55, geometry: { radiusY: 76 } })),
+    key(upperArcs()), key(upperArcs({ y: 55, geometry: { radiusY: 75 } })), key(upperArcs()),
+    transition(happyMixed), transition(happyMixed), transition(rings({ geometry: { radiusY: 79 } })),
+]);
+
+const sad = registerSourceSequence('sad', [
+    key(rings()), key(rings()), key(rings()), transition(rings({ geometry: { radiusY: 70 } })),
+    key(lowerArcs({ x: 128 })), key(lowerArcs({ x: 128 })),
+    key(lowerArcs({ x: 130, y: -4, geometry: { radiusY: 58 } })),
+    key(lowerArcs({ x: 132, y: -7, geometry: { radiusY: 52 } })),
+    key(lowerArcs({ x: 128 })), key(lowerArcs({ x: 132, y: -8, geometry: { radiusY: 48 } })),
+    key(lowerArcs({ x: 130, y: -2, geometry: { radiusY: 61 } })),
+    key(lowerArcs({ x: 133, y: -9, geometry: { radiusY: 45 } })),
+    transition(rings({ geometry: { radiusY: 76 } })), key(rings()), key(rings()), key(rings()),
+]);
+
+const sleepy = registerSourceSequence('sleepy', [
+    key(rings()), transition(rings({ geometry: { radiusY: 50 } })), key(rings()),
+    transition(rings({ geometry: { radiusY: 58 } })), transition(rings({ geometry: { radiusY: 38 } })),
+    transition(rings({ geometry: { radiusY: 42 } })), transition(rings({ geometry: { radiusY: 22 } })),
+    key(bars()), key(bars({ geometry: { height: 43 }, y: -2 })), key(bars({ geometry: { height: 29 }, y: -1 })),
+    key(bars({ geometry: { height: 23 }, y: -1 })), key(bars({ geometry: { height: 43 }, y: -2 })),
+    key(bars({ geometry: { height: 28 }, y: -1 })), key(bars({ geometry: { height: 20 } })),
+    key(bars({ geometry: { height: 27 } })), transition(rings({ geometry: { radiusY: 73 } })),
+]);
+
+const excited = registerSourceSequence('excited', [
+    key(rings()), key(rings()), key(rings()),
+    transition(chevrons({ left: { x: -147, y: 16 }, right: { x: 146, y: -19 } })),
+    key(chevrons({ left: { x: -147, y: 16 }, right: { x: 146, y: -19 } })),
+    key(chevrons({ left: { x: -144, y: 15, geometry: { height: 80 } }, right: { x: 143, y: -18, geometry: { height: 80 } } })),
+    key(chevrons({ left: { x: -141, y: 14, geometry: { height: 68 } }, right: { x: 140, y: -17, geometry: { height: 68 } } })),
+    key(chevrons({ left: { x: -152, y: 17, geometry: { height: 108 } }, right: { x: 151, y: -20, geometry: { height: 108 } } })),
+    key(chevrons({ left: { x: -143, y: 15, geometry: { height: 78 } }, right: { x: 140, y: 16, geometry: { height: 78 } } })),
+    key(chevrons({ left: { x: -146, y: 16, geometry: { height: 88 } }, right: { x: 145, y: -19, geometry: { height: 88 } } })),
+    key(chevrons({ left: { x: -151, y: 17, geometry: { height: 106 } }, right: { x: 148, y: 17, geometry: { height: 106 } } })),
+    key(chevrons({ left: { x: -147, y: 16 }, right: { x: 146, y: -19 } })), transition(blank()),
+    transition(rings()), key(upperArcs()), key(rings()),
+]);
+
+const dizzy = registerSourceSequence('dizzy', [
+    key(rings()), key(rings()), key(rings()), transition(rings({ geometry: { radiusY: 73 } })),
+    key(crosses()), key(crosses()), key(crosses()), key(crosses()), key(crosses()), key(crosses()), key(crosses()),
+    transition(rings({ geometry: { radiusY: 79 } })), key(rings()), key(rings()), key(rings()), key(rings()),
+]);
+
+// 用户提供的 M1U0I1E0 专属资料：0–32 睁眼，33–51 为镜像对称的两条闭眼条形。
+const m1SearchOpen = atomicFrame(rings(), { sourceCategory: 'M1U0I1E0', sourceFrame: 'open' });
+const m1SearchClosed = atomicFrame(bars(), { sourceCategory: 'M1U0I1E0', sourceFrame: 'closed' });
+
 export const FACE_ATOMIC_FRAMES = Object.freeze({
-    idle_open: atomicFrame(1200, eyePair('ring')),
-    blink_narrow_in: transitionFrame(70, eyePair('chevron', { scale: 0.48 }), 'blink', 1),
-    blink_closed: transitionFrame(95, eyePair('bar', { scale: 0.82 }), 'blink', 2),
-    blink_narrow_out: transitionFrame(70, eyePair('chevron', { scale: 0.48 }), 'blink', 3),
-    curious_open: atomicFrame(650, eyePair('ring', { left: { y: -16, rotationDeg: -8 }, right: { y: 16, rotationDeg: 8 } })),
-    happy_arc: atomicFrame(700, eyePair('smileArc', { y: -12 })),
-    happy_lid_in: transitionFrame(70, eyePair('smileArc', { y: 2, scale: 0.72 }), 'happy_blink', 1),
-    happy_blink_closed: transitionFrame(90, eyePair('bar', { y: 14, scale: 0.70 }), 'happy_blink', 2),
-    happy_lid_out: transitionFrame(70, eyePair('smileArc', { y: 2, scale: 0.72 }), 'happy_blink', 3),
-    wary_lid: atomicFrame(700, eyePair('frownArc', { y: 8 })),
-    wary_narrow_in: transitionFrame(70, eyePair('chevron', { scale: 0.56, rotationDeg: 8 }), 'wary_blink', 1),
-    wary_blink_closed: transitionFrame(90, eyePair('bar', { scale: 0.72, rotationDeg: 4 }), 'wary_blink', 2),
-    wary_narrow_out: transitionFrame(70, eyePair('chevron', { scale: 0.56, rotationDeg: 8 }), 'wary_blink', 3),
-    sleepy_bar: atomicFrame(1000, eyePair('bar', { rotationDeg: 2, left: { rotationDeg: -2 } })),
-    sleepy_lift_in: transitionFrame(100, eyePair('smileArc', { y: 24, scale: 0.38 }), 'sleep_peek', 1),
-    sleepy_peek: transitionFrame(220, eyePair('smileArc', { y: 20, scale: 0.62 }), 'sleep_peek', 2),
-    sleepy_lift_out: transitionFrame(100, eyePair('smileArc', { y: 24, scale: 0.38 }), 'sleep_peek', 3),
-    shy_chevron: atomicFrame(600, eyePair('chevron', { y: 12, scale: 0.82, left: { y: 30 }, right: { y: -6 } })),
-    shy_flash_in: transitionFrame(55, eyePair('chevron', { y: 12, scale: 0.58, left: { y: 24 }, right: { y: 0 } }), 'shy_flash', 1),
-    blank: transitionFrame(80, [], 'shy_flash', 2),
-    shy_flash_out: transitionFrame(55, eyePair('chevron', { y: 12, scale: 0.58, left: { y: 24 }, right: { y: 0 } }), 'shy_flash', 3),
-    sad_arc: atomicFrame(750, eyePair('frownArc', { y: 8, scale: 0.9 })),
-    // M1U0I1E0 的原始屏幕资料中，横条持续19个BVH帧；它是该动作里的稳定
-    // “闭眼搜索”姿态，而不是可被打散的通用眨眼过渡帧。
-    search_eyes_closed: atomicFrame(1, eyePair('bar', { rotationDeg: 2, left: { rotationDeg: -2 } })),
-    dizzy_cross: atomicFrame(180, eyePair('cross', { scale: 0.9 })),
-    dizzy_cross_tilt: atomicFrame(180, eyePair('cross', { rotationDeg: 12, scale: 0.9 })),
+    ...sourceFrames,
+    m1_search_open: m1SearchOpen,
+    m1_search_closed: m1SearchClosed,
 });
 
-// 同一 transition 的帧必须完整且连续地按此处顺序使用；下面的校验会拒绝打散、倒序或漏帧。
+export const SOURCE_FACE_TIMELINES = Object.freeze({ normal, serious, happy, sad, sleepy, excited, dizzy });
 export const FACE_TRANSITION_SEQUENCES = Object.freeze({
-    blink: Object.freeze(['blink_narrow_in', 'blink_closed', 'blink_narrow_out']),
-    happy_blink: Object.freeze(['happy_lid_in', 'happy_blink_closed', 'happy_lid_out']),
-    wary_blink: Object.freeze(['wary_narrow_in', 'wary_blink_closed', 'wary_narrow_out']),
-    sleep_peek: Object.freeze(['sleepy_lift_in', 'sleepy_peek', 'sleepy_lift_out']),
-    shy_flash: Object.freeze(['shy_flash_in', 'blank', 'shy_flash_out']),
+    normal: Object.freeze(normal.slice(5, 8)),
+    serious: Object.freeze([serious[3], serious[11]]),
+    happy: Object.freeze([happy[3], happy[13], happy[14], happy[15]]),
+    sad: Object.freeze([sad[3], sad[12]]),
+    sleepy: Object.freeze(sleepy.slice(1, 7).concat(sleepy[15])),
+    excited: Object.freeze([excited[3], excited[12], excited[13]]),
+    dizzy: Object.freeze([dizzy[3], dizzy[11]]),
 });
 
-// BVH 本地帧 -> 屏幕原子帧。只有 sourceFrameCount 和 phase 同时匹配时才启用，
-// 防止未来替换动作资产后继续套用过期的表情时序。
+// 恢复 PNG 查看器中已经存在的动作码 → 类别语义；不再凭动作名称重猜情绪。
+export function emotionForAction(code) {
+    if (code === 'SAFETY_OVERRIDE') return 'dizzy';
+    if (code === 'COMMAND_STOP') return 'serious';
+    if (code === 'M4U0I0E0' || code === 'M4U1I1E0') return 'sleepy';
+    if (String(code).startsWith('M4')) return 'normal';
+    if (String(code).startsWith('M3')) return code.includes('U0I1E1') ? 'excited' : (code.includes('U0') ? 'happy' : 'sad');
+    if (String(code).startsWith('M2')) return code.includes('U0I1E1') ? 'excited' : (code.includes('U0') ? 'happy' : 'serious');
+    if (String(code).startsWith('M1')) return code.includes('U1') ? 'serious' : 'normal';
+    return 'normal';
+}
+
+const actionCodes = ['M1', 'M2', 'M3', 'M4'].flatMap((motion) => ['U0', 'U1'].flatMap((user) =>
+    ['I0', 'I1'].flatMap((intent) => ['E0', 'E1'].map((emotion) => `${motion}${user}${intent}${emotion}`))));
+export const ACTION_FACE_TIMELINES = Object.freeze({
+    ...Object.fromEntries(actionCodes.map((code) => [code, SOURCE_FACE_TIMELINES[emotionForAction(code)]])),
+    SAFETY_OVERRIDE: dizzy,
+    COMMAND_STOP: serious,
+});
+
 export const BVH_FRAME_FACE_TIMELINES = Object.freeze({
     M1U0I1E0: Object.freeze({
         phase: 'single',
         sourceFrameCount: 142,
         segments: Object.freeze([
-            Object.freeze({ startFrame: 0, endFrame: 32, frame: 'curious_open' }),
-            Object.freeze({ startFrame: 33, endFrame: 51, frame: 'search_eyes_closed' }),
-            Object.freeze({ startFrame: 52, endFrame: 141, frame: 'curious_open' }),
+            Object.freeze({ startFrame: 0, endFrame: 32, frame: 'm1_search_open' }),
+            Object.freeze({ startFrame: 33, endFrame: 51, frame: 'm1_search_closed' }),
+            Object.freeze({ startFrame: 52, endFrame: 141, frame: 'm1_search_open' }),
         ]),
     }),
 });
 
-const arrange = (...segments) => Object.freeze(segments.flat());
-const transition = (name) => FACE_TRANSITION_SEQUENCES[name];
-const IDLE = arrange(['idle_open', 'idle_open'], transition('blink'));
-const CURIOUS = arrange(['curious_open', 'curious_open'], transition('blink'), ['curious_open']);
-const HAPPY = arrange(['happy_arc', 'happy_arc'], transition('happy_blink'), ['happy_arc']);
-const WARY = arrange(['wary_lid', 'wary_lid'], transition('wary_blink'), ['wary_lid']);
-const SLEEPY = arrange(['sleepy_bar', 'sleepy_bar'], transition('sleep_peek'), ['sleepy_bar']);
-const SHY = arrange(['shy_chevron', 'shy_chevron'], transition('shy_flash'), ['shy_chevron']);
-const SAD = arrange(['sad_arc', 'sad_arc'], transition('blink'), ['sad_arc']);
-const DIZZY = Object.freeze(['dizzy_cross', 'dizzy_cross_tilt']);
-
-// 动作码 -> 原子帧序列。这里是为“每个动作”安排表情的唯一入口；
-// 例如把 M2U0I1E1 改成 arrange(['happy_arc'], transition('happy_blink'), ['happy_arc'])。
-export const ACTION_FACE_TIMELINES = Object.freeze({
-    M1U0I0E0: CURIOUS, M1U0I0E1: CURIOUS, M1U0I1E0: CURIOUS, M1U0I1E1: CURIOUS,
-    M1U1I0E0: WARY,    M1U1I0E1: WARY,    M1U1I1E0: SHY,     M1U1I1E1: SHY,
-
-    M2U0I0E0: HAPPY,   M2U0I0E1: HAPPY,   M2U0I1E0: HAPPY,   M2U0I1E1: HAPPY,
-    M2U1I0E0: WARY,    M2U1I0E1: WARY,    M2U1I1E0: SHY,     M2U1I1E1: SHY,
-
-    M3U0I0E0: HAPPY,   M3U0I0E1: HAPPY,   M3U0I1E0: HAPPY,   M3U0I1E1: HAPPY,
-    M3U1I0E0: SAD,     M3U1I0E1: SAD,     M3U1I1E0: SHY,     M3U1I1E1: SHY,
-
-    M4U0I0E0: SLEEPY,  M4U0I0E1: IDLE,    M4U0I1E0: SLEEPY,  M4U0I1E1: IDLE,
-    M4U1I0E0: SAD,     M4U1I0E1: SAD,     M4U1I1E0: SLEEPY,  M4U1I1E1: SHY,
-
-    SAFETY_OVERRIDE: DIZZY,
-    COMMAND_STOP: WARY,
-});
-
 export function timelineForAction(actionCode) {
-    const timeline = ACTION_FACE_TIMELINES[actionCode] || IDLE;
-    assertTransitionOrder(timeline, actionCode || 'default');
-    return timeline;
+    return ACTION_FACE_TIMELINES[actionCode] || normal;
 }
 
-/** Return a frame synchronized to the active BVH segment, or null when none is configured. */
 export function frameFaceAt(actionCode, playbackContext) {
     const schedule = BVH_FRAME_FACE_TIMELINES[actionCode];
     if (!schedule || playbackContext?.phase !== schedule.phase || playbackContext?.frame == null) return null;
@@ -158,53 +230,23 @@ export function frameFaceAt(actionCode, playbackContext) {
     };
 }
 
-const entryKey = (entry) => (typeof entry === 'string' ? entry : entry.frame);
-
-/** Reject an action timeline when it splits, skips or reverses a transition sequence. */
+/** Verify that a timeline only refers to audited source atoms. */
 export function assertTransitionOrder(timeline, label = 'timeline') {
-    for (let index = 0; index < timeline.length;) {
-        const key = entryKey(timeline[index]);
-        const frame = FACE_ATOMIC_FRAMES[key];
-        if (!frame) throw new Error(`${label}: 找不到原子帧 ${key}`);
-        if (frame.role !== 'transition') {
-            index += 1;
-            continue;
-        }
-        const expected = FACE_TRANSITION_SEQUENCES[frame.transition];
-        if (!expected || key !== expected[0]) {
-            throw new Error(`${label}: 过渡帧 ${key} 必须从 ${frame.transition} 的第 1 帧开始`);
-        }
-        for (let offset = 0; offset < expected.length; offset += 1) {
-            if (entryKey(timeline[index + offset]) !== expected[offset]) {
-                throw new Error(`${label}: 过渡序列 ${frame.transition} 必须连续为 ${expected.join(' → ')}`);
-            }
-        }
-        index += expected.length;
+    for (const entry of timeline) {
+        const frame = FACE_ATOMIC_FRAMES[typeof entry === 'string' ? entry : entry.frame];
+        if (!frame) throw new Error(`${label}: 找不到原始表情原子帧`);
     }
 }
 
 export function atomicFrameAt(timeline, elapsedMs) {
-    const entries = timeline.length ? timeline : IDLE;
-    const durationOf = (entry) => {
-        const spec = typeof entry === 'string' ? { frame: entry } : entry;
-        return Math.max(1, Number(spec.durationMs ?? FACE_ATOMIC_FRAMES[spec.frame]?.durationMs) || 1);
-    };
-    const totalDuration = entries.reduce((total, entry) => total + durationOf(entry), 0);
+    const entries = timeline?.length ? timeline : normal;
+    const totalDuration = entries.reduce((total, entry) => total + Math.max(1, FACE_ATOMIC_FRAMES[entry]?.durationMs || FRAME_DURATION_MS), 0);
     let cursor = ((elapsedMs % totalDuration) + totalDuration) % totalDuration;
-    for (const entry of entries) {
-        const spec = typeof entry === 'string' ? { frame: entry } : entry;
-        const duration = durationOf(entry);
-        if (cursor < duration) {
-            const frame = FACE_ATOMIC_FRAMES[spec.frame] || FACE_ATOMIC_FRAMES.idle_open;
-            const sequence = frame.transition ? FACE_TRANSITION_SEQUENCES[frame.transition] : null;
-            return {
-                key: spec.frame,
-                frame,
-                transitionStep: sequence ? sequence.indexOf(spec.frame) + 1 : null,
-                transitionLength: sequence?.length ?? null,
-            };
-        }
+    for (const keyName of entries) {
+        const frame = FACE_ATOMIC_FRAMES[keyName];
+        const duration = Math.max(1, frame?.durationMs || FRAME_DURATION_MS);
+        if (cursor < duration) return { key: keyName, frame, transitionStep: null, transitionLength: null };
         cursor -= duration;
     }
-    return { key: 'idle_open', frame: FACE_ATOMIC_FRAMES.idle_open };
+    return { key: normal[0], frame: FACE_ATOMIC_FRAMES[normal[0]], transitionStep: null, transitionLength: null };
 }

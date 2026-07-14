@@ -139,11 +139,16 @@ class BangbooViewer {
             const faceFrame = this.faceDisplay?.update(state.active_code, state);
             this.elements.source.textContent = state.manual_code ? `手动：${state.requested_code}` : `决策：${state.source_code}`;
             this.elements.playing.textContent = `${state.active_code} · ${state.phase_cn}`;
-            const faceDetail = faceFrame?.source === 'bvh-frame'
-                ? `表情同步 BVH 帧 ${faceFrame.bvhFrame}`
-                : (faceFrame?.frame.role === 'transition'
-                ? `表情过渡 ${faceFrame.frame.transition} ${faceFrame.transitionStep}/${faceFrame.transitionLength}`
-                : (faceFrame ? `表情关键帧 ${faceFrame.key}` : null));
+            let faceDetail = null;
+            if (faceFrame?.source === 'bvh-frame') {
+                faceDetail = `表情同步 BVH 帧 ${faceFrame.bvhFrame}`;
+            } else if (Number.isInteger(faceFrame?.frame.sourceFrame)) {
+                faceDetail = `表情原帧 ${faceFrame.frame.sourceCategory}/frame_${String(faceFrame.frame.sourceFrame).padStart(2, '0')}`;
+            } else if (faceFrame?.frame.role === 'transition') {
+                faceDetail = `表情过渡 ${faceFrame.frame.transition} ${faceFrame.transitionStep}/${faceFrame.transitionLength}`;
+            } else if (faceFrame) {
+                faceDetail = `表情关键帧 ${faceFrame.key}`;
+            }
             this.elements.detail.textContent = [state.kind_cn, state.frame == null ? null : `帧 ${Number(state.frame).toFixed(1)}`, faceDetail, state.attention?.mode ? `注视 ${state.attention.mode}` : null].filter(Boolean).join(' · ');
             this.elements.select.value = state.manual_code || '';
             this.syncFaceTarget(state);

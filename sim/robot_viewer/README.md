@@ -13,7 +13,8 @@ python sim/robot_viewer_server.py
 
 浏览器端仅依赖 `three` 与 `urdf-loader`。
 
-表情不再从 PNG 帧库加载。请编辑 [src/motion/FaceTimeline.js](src/motion/FaceTimeline.js) 中的
-`FACE_PRIMITIVES`、`FACE_ATOMIC_FRAMES`、`FACE_TRANSITION_SEQUENCES` 和 `ACTION_FACE_TIMELINES`，即可用基础图元编排每个动作码的原子表情帧。过渡帧带有 `role: 'transition'` 标签，且必须以定义的完整顺序连续出现。
+表情不再从 PNG 帧库加载，但每个基础图元和原子帧都按原始 `emotion_frames` 的 640×262 帧库校准。请编辑 [src/motion/FaceTimeline.js](src/motion/FaceTimeline.js) 中的 `FACE_PRIMITIVES`、`SOURCE_FACE_TIMELINES`、`FACE_ATOMIC_FRAMES` 与 `ACTION_FACE_TIMELINES`。七类源表情均严格保留 `frame_00 → frame_15` 的 4 FPS 顺序；只有原始素材实际变化的帧才标为 `role: 'transition'`。
+
+修改后运行 `npm run verify:face`，它会校验七类均完整保留 16 帧、动作码类别映射和 M1 闭眼条的镜像对称关系。
 
 如果表情需要和特定 BVH 的帧号严格对齐，请在 `BVH_FRAME_FACE_TIMELINES` 添加该动作码的帧区间。`M1U0I1E0` 已示范：0–32 睁眼、33–51 横条闭眼、52–141 睁眼。

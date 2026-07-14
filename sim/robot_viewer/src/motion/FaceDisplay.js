@@ -98,7 +98,8 @@ export class FaceDisplay {
     }
 
     drawEye(eye) {
-        const primitive = FACE_PRIMITIVES[eye.primitive];
+        const basePrimitive = FACE_PRIMITIVES[eye.primitive];
+        const primitive = basePrimitive && { ...basePrimitive, ...eye.geometry };
         if (!primitive) return;
         const context = this.context;
         context.save();
@@ -119,13 +120,14 @@ export class FaceDisplay {
 
     drawPrimitive(primitive) {
         const context = this.context;
-        if (primitive.kind === 'ring') {
+        if (primitive.kind === 'ellipseRing') {
             context.beginPath();
-            context.arc(0, 0, primitive.radius, 0, Math.PI * 2);
+            context.ellipse(0, 0, primitive.radiusX, primitive.radiusY, 0, 0, Math.PI * 2);
             context.stroke();
-        } else if (primitive.kind === 'arc') {
+        } else if (primitive.kind === 'ellipseArc') {
             context.beginPath();
-            context.arc(0, 0, primitive.radius, THREE.MathUtils.degToRad(primitive.startDeg), THREE.MathUtils.degToRad(primitive.endDeg));
+            context.ellipse(0, 0, primitive.radiusX, primitive.radiusY, 0,
+                THREE.MathUtils.degToRad(primitive.startDeg), THREE.MathUtils.degToRad(primitive.endDeg));
             context.stroke();
         } else if (primitive.kind === 'bar') {
             context.fillRect(-primitive.width / 2, -primitive.height / 2, primitive.width, primitive.height);
