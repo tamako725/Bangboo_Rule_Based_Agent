@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>邦布运动查看器</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:#111318; color:#f6f7fb; }
+    * { box-sizing:border-box; }
+    body { margin:0; overflow:hidden; }
+    canvas { display:block; width:100vw; height:100vh; }
+    .panel { position:fixed; background:rgba(20,23,30,.86); border:1px solid rgba(255,255,255,.13); box-shadow:0 10px 32px rgba(0,0,0,.25); border-radius:14px; backdrop-filter:blur(12px); }
+    #viewer-controls { top:18px; left:18px; padding:8px; display:flex; gap:7px; z-index:10; }
+    button, select { border:0; border-radius:8px; padding:8px 10px; background:#303642; color:inherit; cursor:pointer; font:inherit; font-size:13px; }
+    button:hover, select:hover { background:#424b5b; }
+    button.active { background:#1777e8; }
+    #motion-panel { top:18px; right:18px; width:315px; padding:15px; z-index:10; display:grid; gap:10px; }
+    #motion-panel h1 { margin:0; font-size:15px; }
+    .label { color:#aeb5c2; font-size:11px; margin-bottom:3px; }
+    .value { font-size:13px; font-weight:600; min-height:17px; }
+    .detail, #status { color:#c6ccd7; font-size:12px; min-height:16px; }
+    .actions { display:flex; gap:8px; }
+    .actions button { flex:1; }
+    .primary { background:#1777e8; }
+    .error { color:#ff8b85 !important; }
+  </style>
+</head>
+<body>
+  <nav id="viewer-controls" class="panel" aria-label="查看控制">
+    <button id="toggle-model" class="active">模型</button>
+    <button id="toggle-axes">坐标轴</button>
+    <button id="toggle-grid" class="active">网格</button>
+    <button id="toggle-shadows" class="active">阴影</button>
+    <button id="toggle-lights" class="active">光照</button>
+  </nav>
+  <aside id="motion-panel" class="panel">
+    <h1>邦布运动查看器</h1>
+    <div><div class="label">动作来源</div><div id="source" class="value">—</div></div>
+    <div><div class="label">实际播放</div><div id="playing" class="value">—</div><div id="detail" class="detail"></div></div>
+    <div><label class="label" for="action-select">手动动作（选择跟随决策恢复实时驱动）</label><select id="action-select"></select></div>
+    <div class="actions"><button id="pause" class="primary">暂停显示</button><button id="follow">跟随决策</button></div>
+    <div id="status">正在加载…</div>
+  </aside>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

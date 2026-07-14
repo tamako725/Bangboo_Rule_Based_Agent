@@ -1,0 +1,165 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import URDFLoader from 'urdf-loader';
+import { FaceDisplay } from './motion/FaceDisplay.js';
+
+class BangbooViewer {
+    constructor() {
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x111318);
+        this.camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
+        this.camera.position.set(0.55, 0.35, 0.55);
+        this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        this.renderer.setPixelRatio(devicePixelRatio);
+        this.renderer.setSize(innerWidth, innerHeight);
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.append(this.renderer.domElement);
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.target.set(0, 0.08, 0);
+        this.controls.enableDamping = true;
+        this.robot = null;
+        this.faceDisplay = null;
+        this.paused = false;
+        this.requestInFlight = false;
+        this.elements = {
+            source: document.querySelector('#source'), playing: document.querySelector('#playing'),
+            detail: document.querySelector('#detail'), status: document.querySelector('#status'),
+            select: document.querySelector('#action-select'), pause: document.querySelector('#pause'),
+        };
+        this.setupScene();
+        this.setupControls();
+        addEventListener('resize', () => this.resize());
+    }
+
+    setupScene() {
+        this.grid = new THREE.GridHelper(1, 20, 0x576070, 0x303744);
+        this.scene.add(this.grid);
+        this.axes = new THREE.AxesHelper(0.16);
+        this.axes.visible = false;
+        this.scene.add(this.axes);
+        this.ambient = new THREE.HemisphereLight(0xffffff, 0x333842, 2.2);
+        this.scene.add(this.ambient);
+        this.keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
+        this.keyLight.position.set(0.35, 0.7, 0.4);
+        this.keyLight.castShadow = true;
+        this.scene.add(this.keyLight);
+        this.ground = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShadowMaterial({ opacity: 0.2 }));
+        this.ground.rotation.x = -Math.PI / 2;
+        this.ground.receiveShadow = true;
+        this.scene.add(this.ground);
+    }
+
+    setupControls() {
+        const toggle = (id, target) => {
+            const button = document.querySelector(id);
+            button.addEventListener('click', () => {
+                target.visible = !target.visible;
+                button.classList.toggle('active', target.visible);
+                this.render();
+            });
+        };
+        document.querySelector('#toggle-model').addEventListener('click', (event) => {
+            if (!this.robot) return;
+            this.robot.visible = !this.robot.visible;
+            event.currentTarget.classList.toggle('active', this.robot.visible);
+            this.render();
+        });
+        toggle('#toggle-axes', this.axes);
+        toggle('#toggle-grid', this.grid);
+        document.querySelector('#toggle-shadows').addEventListener('click', (event) => {
+            this.renderer.shadowMap.enabled = !this.renderer.shadowMap.enabled;
+            this.ground.visible = this.renderer.shadowMap.enabled;
+            event.currentTarget.classList.toggle('active', this.renderer.shadowMap.enabled);
+            this.render();
+        });
+        document.querySelector('#toggle-lights').addEventListener('click', (event) => {
+            const enabled = this.ambient.intensity > 0;
+            this.ambient.intensity = enabled ? 0 : 2.2;
+            this.keyLight.intensity = enabled ? 0 : 2.6;
+            event.currentTarget.classList.toggle('active', !enabled);
+            this.render();
+        });
+        this.elements.select.addEventListener('change', () => this.setManualCode(this.elements.select.value || null));
+        document.querySelector('#follow').addEventListener('click', () => this.setManualCode(null));
+        this.elements.pause.addEventListener('click', () => {
+            this.paused = !this.paused;
+            this.elements.pause.textContent = this.paused ? '继续显示' : '暂停显示';
+            this.setStatus(this.paused ? '显示已暂停；动作源仍在运行。' : '实时回放中。');
+            if (!this.paused) this.poll();
+        });
+    }
+
+    async start() {
+        try {
+            const config = await this.fetchJSON('/api/config');
+            this.elements.select.replaceChildren(new Option('跟随决策 JSON', ''));
+            config.codes.forEach((code) => this.elements.select.add(new Option(code, code)));
+            await this.loadRobot();
+            setInterval(() => this.poll(), 1000 / 60);
+            this.animate();
+            await this.poll();
+        } catch (error) {
+            this.setStatus(`启动失败：${error.message}`, true);
+            console.error(error);
+        }
+    }
+
+    loadRobot() {
+        this.setStatus('正在加载邦布模型与表情屏…');
+        return new Promise((resolve, reject) => {
+            const loader = new URDFLoader();
+            loader.load('/bangboo-assets/small_head_ear.urdf', async (robot) => {
+                try {
+                    robot.rotation.x = -Math.PI / 2;
+                    robot.traverse((item) => { if (item.isMesh) { item.castShadow = true; item.receiveShadow = true; } });
+                    this.robot = robot;
+                    this.scene.add(robot);
+                    this.faceDisplay = new FaceDisplay(robot);
+                    await this.faceDisplay.attach();
+                    this.setStatus('已加载，等待运动轨迹。');
+                    resolve();
+                } catch (error) { reject(error); }
+            }, undefined, reject);
+        });
+    }
+
+    async poll() {
+        if (this.paused || this.requestInFlight || !this.robot) return;
+        this.requestInFlight = true;
+        try {
+            const state = await this.fetchJSON('/api/motion');
+            state.joint_names.forEach((name, index) => this.robot.joints[name]?.setJointValue(state.targets[index]));
+            this.faceDisplay?.update(state.active_code);
+            this.elements.source.textContent = state.manual_code ? `手动：${state.requested_code}` : `决策：${state.source_code}`;
+            this.elements.playing.textContent = `${state.active_code} · ${state.phase_cn}`;
+            this.elements.detail.textContent = [state.kind_cn, state.frame == null ? null : `帧 ${Number(state.frame).toFixed(1)}`, state.attention?.mode ? `注视 ${state.attention.mode}` : null].filter(Boolean).join(' · ');
+            this.elements.select.value = state.manual_code || '';
+            this.setStatus('实时回放中。');
+            this.render();
+        } catch (error) {
+            this.setStatus(`连接运动服务失败：${error.message}`, true);
+        } finally { this.requestInFlight = false; }
+    }
+
+    async setManualCode(code) {
+        try {
+            await this.fetchJSON('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ manual_code: code }) });
+            await this.poll();
+        } catch (error) { this.setStatus(`动作切换失败：${error.message}`, true); }
+    }
+
+    async fetchJSON(url, options) {
+        const response = await fetch(url, options);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || `${response.status} ${response.statusText}`);
+        return payload;
+    }
+
+    setStatus(text, error = false) { this.elements.status.textContent = text; this.elements.status.classList.toggle('error', error); }
+    resize() { this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.renderer.setSize(innerWidth, innerHeight); this.render(); }
+    animate() { requestAnimationFrame(() => this.animate()); this.controls.update(); this.renderer.render(this.scene, this.camera); }
+    render() { this.renderer.render(this.scene, this.camera); }
+}
+
+new BangbooViewer().start();
