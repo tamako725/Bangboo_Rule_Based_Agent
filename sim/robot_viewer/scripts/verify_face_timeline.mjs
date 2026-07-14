@@ -19,7 +19,12 @@ for (const category of ['normal', 'serious', 'happy', 'sad', 'sleepy', 'excited'
 assert.equal(timeline.timelineForAction('M1U0I0E0')[0], 'normal_00');
 assert.equal(timeline.timelineForAction('M2U0I1E1')[0], 'excited_00');
 assert.equal(timeline.timelineForAction('M3U1I0E0')[0], 'sad_00');
-assert.equal(timeline.timelineForAction('M4U0I0E0')[0], 'sleepy_00');
+assert.deepEqual(timeline.timelineForAction('M4U0I0E0'), [
+    'sleepy_07', 'sleepy_08', 'sleepy_09', 'sleepy_10',
+    'sleepy_11', 'sleepy_12', 'sleepy_13', 'sleepy_14',
+], '睡觉只循环 sleepy 07–14 帧');
+assert.deepEqual(timeline.timelineForAction('M4U0I1E0'), timeline.SLEEPY_HALF_AWAKE_TIMELINE,
+    '半梦半醒必须播放 sleepy 00–15 全序列');
 assert.equal(timeline.timelineForAction('SAFETY_OVERRIDE')[0], 'dizzy_00');
 
 for (const [action, frames] of Object.entries(timeline.ACTION_FACE_TIMELINES)) {

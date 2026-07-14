@@ -167,6 +167,10 @@ export const FACE_ATOMIC_FRAMES = Object.freeze({
 });
 
 export const SOURCE_FACE_TIMELINES = Object.freeze({ normal, serious, happy, sad, sleepy, excited, dizzy });
+// 睡觉是稳定闭眼态，只循环原帧 07–14；半梦半醒需要完整经历睁眼、收窄、闭眼与回睁，
+// 因此保留 00–15 的全序列。
+export const SLEEPY_SLEEP_LOOP = Object.freeze(sleepy.slice(7, 15));
+export const SLEEPY_HALF_AWAKE_TIMELINE = sleepy;
 export const FACE_TRANSITION_SEQUENCES = Object.freeze({
     normal: Object.freeze(normal.slice(5, 8)),
     serious: Object.freeze([serious[3], serious[11]]),
@@ -193,6 +197,8 @@ const actionCodes = ['M1', 'M2', 'M3', 'M4'].flatMap((motion) => ['U0', 'U1'].fl
     ['I0', 'I1'].flatMap((intent) => ['E0', 'E1'].map((emotion) => `${motion}${user}${intent}${emotion}`))));
 export const ACTION_FACE_TIMELINES = Object.freeze({
     ...Object.fromEntries(actionCodes.map((code) => [code, SOURCE_FACE_TIMELINES[emotionForAction(code)]])),
+    M4U0I0E0: SLEEPY_SLEEP_LOOP,
+    M4U0I1E0: SLEEPY_HALF_AWAKE_TIMELINE,
     SAFETY_OVERRIDE: dizzy,
     COMMAND_STOP: serious,
 });

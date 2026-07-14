@@ -17,4 +17,6 @@ python sim/robot_viewer_server.py
 
 修改后运行 `npm run verify:face`，它会校验七类均完整保留 16 帧、动作码类别映射和 M1 闭眼条的镜像对称关系。
 
+其中 `M4U0I0E0`（睡觉）只循环 `sleepy/frame_07–14`，`M4U0I1E0`（半梦半醒）则循环完整的 `sleepy/frame_00–15`。
+
 如果表情需要和特定 BVH 的帧号严格对齐，请在 `BVH_FRAME_FACE_TIMELINES` 添加该动作码的帧区间。`M1U0I1E0` 已示范：0–32 睁眼、33–51 横条闭眼、52–141 睁眼。

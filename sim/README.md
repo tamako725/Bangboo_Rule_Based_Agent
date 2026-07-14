@@ -43,6 +43,8 @@ python sim/robot_viewer_server.py
 
 修改后在 `sim/robot_viewer` 中运行 `npm run verify:face`，可校验七类源表情的 16 帧完整性、类别映射与 M1 闭眼条的镜像对称性。
 
+`M4U0I0E0`（睡觉）只循环 `sleepy/frame_07–14`；`M4U0I1E0`（半梦半醒）循环完整的 `sleepy/frame_00–15`。
+
 旧的 `assets/emotion_frames/` PNG 素材仍暂时保留在仓库中，但查看器已不再加载它们。
 
 `M1U0I1E0`（温和找人）是首个 BVH 帧绑定示例：其专属动画只播放有效的 `0–141` 帧，并将屏幕严格同步为 `0–32: m1_search_open`、`33–51: m1_search_closed`、`52–141: m1_search_open`。配置见 `BVH_FRAME_FACE_TIMELINES`；查看器状态栏会显示当前同步的 BVH 帧号。
