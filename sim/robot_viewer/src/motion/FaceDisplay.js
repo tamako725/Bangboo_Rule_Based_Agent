@@ -66,7 +66,7 @@ export class FaceDisplay {
             toneMapped: false,
         });
         this.mount.add(new THREE.Mesh(geometry, this.material));
-        this.drawFrame(FACE_ATOMIC_FRAMES.idle_open);
+        this.drawFrame(FACE_ATOMIC_FRAMES.normal_00);
     }
 
     update(actionCode, playbackContext) {

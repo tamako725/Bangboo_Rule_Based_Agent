@@ -5,6 +5,11 @@ import { readFile } from 'node:fs/promises';
 // Node 的模块类型配置混入查看器构建，并直接校验真实运行时的数据定义。
 const source = await readFile(new URL('../src/motion/FaceTimeline.js', import.meta.url), 'utf8');
 const timeline = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const displaySource = await readFile(new URL('../src/motion/FaceDisplay.js', import.meta.url), 'utf8');
+
+// attach() 在首次 poll 前就会绘制启动帧，必须引用重建后仍存在的原子帧。
+assert.match(displaySource, /drawFrame\(FACE_ATOMIC_FRAMES\.normal_00\)/);
+assert.doesNotMatch(displaySource, /FACE_ATOMIC_FRAMES\.idle_open/);
 
 for (const category of ['normal', 'serious', 'happy', 'sad', 'sleepy', 'excited', 'dizzy']) {
     assert.equal(timeline.SOURCE_FACE_TIMELINES[category].length, 16, `${category} 必须完整保留原始 16 帧`);
@@ -16,6 +21,10 @@ assert.equal(timeline.timelineForAction('M2U0I1E1')[0], 'excited_00');
 assert.equal(timeline.timelineForAction('M3U1I0E0')[0], 'sad_00');
 assert.equal(timeline.timelineForAction('M4U0I0E0')[0], 'sleepy_00');
 assert.equal(timeline.timelineForAction('SAFETY_OVERRIDE')[0], 'dizzy_00');
+
+for (const [action, frames] of Object.entries(timeline.ACTION_FACE_TIMELINES)) {
+    assert.doesNotThrow(() => timeline.assertTransitionOrder(frames, action), `${action} 不可引用缺失原子帧`);
+}
 
 // happy 的弧位于屏幕下方且向上拱，sad/serious 则是向下的 U 形；
 // 这两个方向必须随每帧的尺寸覆写一起保留，不能回退为默认弧。
