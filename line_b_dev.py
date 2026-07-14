@@ -1223,9 +1223,6 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         cv2.imshow("Line B - Main (B.2+B.3+B.4)", frame)
 
-        if cropped_display is not None and cropped_display.size > 0:
-            cv2.imshow("Line B - Primary User Crop + Landmarks + Head Pose (B.5+B.7)", cropped_display)
-
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q") or key == 27:  # 27是ESC键，多给一个退出方式
             break

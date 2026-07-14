@@ -109,6 +109,8 @@ DEFAULT_PHYSICAL_STATE = {
     "body_posture": "unknown",
     "fall_detected": False,
     "physical_state": "idle",
+    "shake_trigger_count": 0,
+    "shake_intensity_active": False,
 }
 
 DEFAULT_SAFETY_STATE = {"is_triggered": False}
@@ -471,9 +473,6 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
         cv2.imshow("Bombu Live Demo", frame)
-
-        if cropped_display is not None and cropped_display.size > 0:
-            cv2.imshow("Primary User Crop (from line_b_dev)", cropped_display)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q") or key == 27:
