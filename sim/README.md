@@ -30,7 +30,23 @@ cd ../..
 python sim/robot_viewer_server.py
 ```
 
-打开 `http://127.0.0.1:8765`。页面会自动加载邦布的 URDF、7 个关节、表情屏和动作控制面板。
+打开 `http://127.0.0.1:8765`。页面会自动加载邦布的 URDF、7 个关节、程序化表情屏和动作控制面板。
+
+## 原子表情编排
+
+查看器运行时不再读取 PNG 表情帧，而是使用 [FaceTimeline.js](robot_viewer/src/motion/FaceTimeline.js)。其中：
+
+- `FACE_PRIMITIVES` 定义圆环、弧线、横条、尖括号和叉号等基础图元；
+- `FACE_ATOMIC_FRAMES` 用图元的左右镜像、位置、旋转和缩放组合出可复用的原子帧；
+- `ACTION_FACE_TIMELINES` 为全部 32 个动作码和两个特殊通道排列原子帧。
+
+例如可直接为一个动作重新排帧或覆盖某帧的时长：
+
+```js
+M2U0I1E1: ['happy_arc', { frame: 'blink_closed', durationMs: 80 }, 'happy_arc']
+```
+
+旧的 `assets/emotion_frames/` PNG 素材仍暂时保留在仓库中，但查看器已不再加载它们。
 
 页面的“人脸目标位置”可手动输入相对基座的 X（前）、Y（左/右）、Z（高）坐标，立即观察头部注视变化。也可用 `W/S` 前后、`A/D` 左右、`Q/E` 上下微调（每次 5 厘米）。点击“跟随决策”会清除手动覆盖，恢复使用决策 JSON 中的 `face_target`（没有该字段时使用默认目标）。
 
@@ -60,6 +76,7 @@ python sim/robot_viewer_server.py --fixed-code M2U1I1E1
 | `decision_command_io.py` | 决策 JSON 读写桥 |
 | `robot_viewer_server.py` | 本地 HTTP 服务和动作目标 API |
 | `robot_viewer/` | 专用 Three.js + URDF 前端 |
+| `robot_viewer/src/motion/FaceTimeline.js` | 表情基础图元、原子帧与动作码时间线 |
 | `assets/motion/` | 运行时 BVH 动作资产 |
 | `assets/small_head_ear/` | 浏览器使用的 URDF 与 STL 网格 |
-| `assets/emotion_frames/` | 表情屏 PNG 帧 |
+| `assets/emotion_frames/` | 旧 PNG 表情素材（当前不参与运行时渲染） |
