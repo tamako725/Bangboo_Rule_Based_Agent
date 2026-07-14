@@ -58,6 +58,8 @@ DEFAULT_PHYSICAL_STATE = {
     "body_posture": "unknown",
     "fall_detected": False,
     "physical_state": "idle",
+    "shake_trigger_count": 0,
+    "shake_intensity_active": False,
 }
 
 DEFAULT_SAFETY_STATE = {"is_triggered": False}
