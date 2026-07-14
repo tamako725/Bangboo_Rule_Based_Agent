@@ -50,4 +50,9 @@ assert.ok(closed.frame.eyes[0].rotationDeg < 0 && closed.frame.eyes[1].rotationD
 assert.equal(Math.abs(closed.frame.eyes[0].x), Math.abs(closed.frame.eyes[1].x), '闭眼条必须左右等距');
 assert.equal(Math.abs(closed.frame.eyes[0].rotationDeg), Math.abs(closed.frame.eyes[1].rotationDeg), '闭眼条必须等角镜像');
 
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 0 })?.key, 'dizzy_00');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 3 })?.key, 'dizzy_03');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 4 })?.key, 'dizzy_00');
+assert.equal(timeline.frameFaceAt('M1U0I1E0', { phase: 'single', frame_count: 142, frame: 52 })?.key, 'dizzy_00');
+
 console.log('face timeline source-sequence checks passed');

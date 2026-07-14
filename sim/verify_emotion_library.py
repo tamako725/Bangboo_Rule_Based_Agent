@@ -30,10 +30,13 @@ def verify_archive(directory: Path) -> None:
 
         timeline = manifest["bvh"]["timeline"]
         assert manifest["bvh"]["frame_count"] == 142
-        assert [(item["start_frame"], item["end_frame"], item["face"]) for item in timeline] == [
-            (0, 32, "open.png"), (33, 51, "closed.png"), (52, 141, "open.png"),
+        open_sequence = ["open.png", "open_01.png", "open_02.png", "open_03.png"]
+        assert timeline == [
+            {"start_frame": 0, "end_frame": 32, "faces": open_sequence, "playback": "loop"},
+            {"start_frame": 33, "end_frame": 51, "face": "closed.png"},
+            {"start_frame": 52, "end_frame": 141, "faces": open_sequence, "playback": "loop"},
         ]
-        print(f"{manifest['action_code']}: {manifest['action_name']} · BVH 帧绑定 · {len(manifest['source_frames'])} 个表情状态")
+        print(f"{manifest['action_code']}: {manifest['action_name']} · BVH 帧绑定 · {len(manifest['source_frames'])} 个表情源帧")
         return
 
     source = manifest["source"]

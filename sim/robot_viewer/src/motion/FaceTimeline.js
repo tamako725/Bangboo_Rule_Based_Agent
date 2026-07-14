@@ -156,7 +156,8 @@ const dizzy = registerSourceSequence('dizzy', [
     transition(rings({ geometry: { radiusY: 79 } })), key(rings()), key(rings()), key(rings()), key(rings()),
 ]);
 
-// 用户提供的 M1U0I1E0 专属资料：0–32 睁眼，33–51 为镜像对称的两条闭眼条形。
+// 用户提供的 M1U0I1E0 专属资料：睁眼段循环 dizzy 的原始圆环尺寸变化，
+// 33–51 为镜像对称的两条闭眼条形。
 const m1SearchOpen = atomicFrame(rings(), { sourceCategory: 'M1U0I1E0', sourceFrame: 'open' });
 const m1SearchClosed = atomicFrame(bars(), { sourceCategory: 'M1U0I1E0', sourceFrame: 'closed' });
 
@@ -208,9 +209,9 @@ export const BVH_FRAME_FACE_TIMELINES = Object.freeze({
         phase: 'single',
         sourceFrameCount: 142,
         segments: Object.freeze([
-            Object.freeze({ startFrame: 0, endFrame: 32, frame: 'm1_search_open' }),
+            Object.freeze({ startFrame: 0, endFrame: 32, frames: Object.freeze(['dizzy_00', 'dizzy_01', 'dizzy_02', 'dizzy_03']) }),
             Object.freeze({ startFrame: 33, endFrame: 51, frame: 'm1_search_closed' }),
-            Object.freeze({ startFrame: 52, endFrame: 141, frame: 'm1_search_open' }),
+            Object.freeze({ startFrame: 52, endFrame: 141, frames: Object.freeze(['dizzy_00', 'dizzy_01', 'dizzy_02', 'dizzy_03']) }),
         ]),
     }),
 });
@@ -226,9 +227,11 @@ export function frameFaceAt(actionCode, playbackContext) {
     const bvhFrame = Math.floor(playbackContext.frame);
     const segment = schedule.segments.find(({ startFrame, endFrame }) => bvhFrame >= startFrame && bvhFrame <= endFrame);
     if (!segment) return null;
+    const frameKeys = segment.frames || [segment.frame];
+    const key = frameKeys[(bvhFrame - segment.startFrame) % frameKeys.length];
     return {
-        key: segment.frame,
-        frame: FACE_ATOMIC_FRAMES[segment.frame],
+        key,
+        frame: FACE_ATOMIC_FRAMES[key],
         bvhFrame,
         source: 'bvh-frame',
         transitionStep: null,
