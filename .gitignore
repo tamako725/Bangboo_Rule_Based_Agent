@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 venv/
 
+# Credentials: never commit exported API-key CSV files.
+*-apiKey-*.csv
+
 # 自动下载的模型缓存（首次运行自动获取，见 line_b_dev.py 顶部说明）
 face_landmarker.task
 pose_landmarker_lite.task
