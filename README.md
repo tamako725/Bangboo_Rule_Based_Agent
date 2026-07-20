@@ -1,6 +1,6 @@
 # 邦布（Bombo）感知与决策系统
 
-版本：`0.1.0`（见 [VERSION](VERSION)，开发中，未做正式发布）
+版本：`0.2.0`（见 [VERSION](VERSION)，开发中，未做正式发布）
 
 邦布机器人头部的感知-决策系统：通过摄像头、麦克风、触觉/IMU 传感器采集环境与用户信号，
 经规则引擎输出机器人的行为通道（M）与情绪化连续状态（E/U/I），驱动上层动作表现（表情、
@@ -38,7 +38,7 @@ bombo-vision/
 ├── test_decision_engine.py      # 决策引擎回归测试（trace式，人工看输出）
 ├── test_c5_integration.py       # C.5语义意图+决策引擎联调测试（assert式）
 ├── VERSION                       # 当前版本号
-├── yolov8n.pt / face_landmarker.task / pose_landmarker_lite.task
+├── yolov8n.pt / face_landmarker.task
 │                                 # 视觉模型文件，首次运行自动下载并缓存（已.gitignore）
 └── Bangboo_Head-main/            # 硬件相关子工程（固件、舵机驱动、结构资产等，独立README）
     ├── tactile_sensors/          # ESP32-S3触觉+IMU固件（PressureSensors.ino），D线对接的硬件
@@ -99,7 +99,7 @@ fork-after-thread 崩溃（`mutex lock failed`，直接 abort 整个进程）。
 `bombu_live_demo.py`，都只会走本地加载，不会再触发这个问题。只需要在新机器/清过缓存后跑一次。
 
 另外，`line_b_dev.py` 首次运行会自动从 `storage.googleapis.com` 下载
-`face_landmarker.task`、`pose_landmarker_lite.task`（需要能访问外网），`ultralytics` 会自动下载
+`face_landmarker.task`、`gesture_recognizer.task`（需要能访问外网），`ultralytics` 会自动下载
 `yolov8n.pt`，DeepFace 首次运行也会自动下载其表情识别模型权重。均只需联网下载一次，之后走本地
 缓存（这几个模型文件已在 `.gitignore` 中排除，不会被提交）。
 
@@ -233,7 +233,11 @@ M行为通道/动作编码，不直接驱动舵机，动作表现层需要自行
   真实使用环境下充分调优。
 - **D.3 IMU姿态/跌落检测**（`fall_detected`/`body_posture`/`shake_detected`/`being_moved`）
   所有阈值均为占位值，未用真实摔落/搬动数据校准，"直立姿态基准"假设也未在真实硬件上确认。
-- **B.8 手势检测**中挥手/伸手的区分度不够理想，双手环抱等场景偶尔误判。
+- **B.8 挥手/伸手动态检测**（基于Pose手腕关键点时间序列）已整体移除——摄像头晃动/双手
+  交叉抱胸/自然下垂等场景的误判一直压不下去，试过肩宽归一化、几何静止区门控、引入
+  CTR-GCN骨架动作识别模型等多版方案都没能根治。现在改用B.9静态手型识别的
+  `hand_gesture=="open_palm"`（张开手掌）承担"挥手/伸手互动信号"的角色，不再区分
+  具体是挥手还是伸手，decision_engine里这两者本来就走同一条强信号路径，语义上没有损失。
 - **决策引擎 `_intent_delta()` / `_physical_state_delta()`** 里的EUI贡献数值均为占位版本，
   未经实测校准；E/U/I的迟滞阈值也是按经验反推的起点值。
 

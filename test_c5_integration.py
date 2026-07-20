@@ -139,8 +139,10 @@ vs6 = empty_vision_state()
 vs6["primary_user_detected"] = True
 as6 = empty_audio_state()
 
-# 挥手信号刚出现的第一帧
-vs6["gesture"] = "wave"
+# 挥手/伸手信号刚出现的第一帧。B.8的gesture="wave"/"reach"动态检测已移除，
+# 现在这个信号改由B.9的hand_gesture=="open_palm"承担，见decision_engine.py
+# _is_M2()的注释。
+vs6["hand_gesture"] = "open_palm"
 result = engine6.update(vs6, as6, now=now6)
 print(f"t={now6:.1f}(信号刚出现)  M={result['M']}  (预期不是M2，应该还在确认延迟里)")
 assert result["M"] != "M2", "测试C6失败：M2不应该在信号刚出现的瞬间就触发"

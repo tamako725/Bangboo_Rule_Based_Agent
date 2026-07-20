@@ -109,6 +109,8 @@ DEFAULT_PHYSICAL_STATE = {
     "body_posture": "unknown",
     "fall_detected": False,
     "physical_state": "idle",
+    "shake_trigger_count": 0,
+    "shake_intensity_active": False,
 }
 
 DEFAULT_SAFETY_STATE = {"is_triggered": False}
@@ -223,7 +225,7 @@ def main():
 
     # ---------- B线初始化(跟之前完全一致) ----------
     lb.ensure_face_landmarker_model()
-    lb.ensure_pose_landmarker_model()
+    lb.ensure_gesture_recognizer_model()
 
     model = lb.YOLO(lb.MODEL_NAME)
 
@@ -238,16 +240,18 @@ def main():
     )
     face_landmarker = lb.mp_vision.FaceLandmarker.create_from_options(face_landmarker_options)
 
-    pose_base_options = lb.mp_tasks.BaseOptions(model_asset_path=lb.POSE_LANDMARKER_MODEL_PATH)
-    pose_landmarker_options = lb.mp_vision.PoseLandmarkerOptions(
-        base_options=pose_base_options,
-        running_mode=lb.mp_vision.RunningMode.VIDEO,
-        num_poses=1,
-        min_pose_detection_confidence=lb.POSE_MIN_DETECTION_CONFIDENCE,
-        min_pose_presence_confidence=lb.POSE_MIN_PRESENCE_CONFIDENCE,
-        min_tracking_confidence=lb.POSE_MIN_TRACKING_CONFIDENCE,
+    gesture_recognizer_base_options = lb.mp_tasks.BaseOptions(
+        model_asset_path=lb.GESTURE_RECOGNIZER_MODEL_PATH
     )
-    pose_landmarker = lb.mp_vision.PoseLandmarker.create_from_options(pose_landmarker_options)
+    gesture_recognizer_options = lb.mp_vision.GestureRecognizerOptions(
+        base_options=gesture_recognizer_base_options,
+        running_mode=lb.mp_vision.RunningMode.VIDEO,
+        num_hands=1,
+        min_hand_detection_confidence=lb.HAND_GESTURE_MIN_HAND_DETECTION_CONFIDENCE,
+        min_hand_presence_confidence=lb.HAND_GESTURE_MIN_HAND_PRESENCE_CONFIDENCE,
+        min_tracking_confidence=lb.HAND_GESTURE_MIN_TRACKING_CONFIDENCE,
+    )
+    gesture_recognizer = lb.mp_vision.GestureRecognizer.create_from_options(gesture_recognizer_options)
 
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
@@ -259,7 +263,7 @@ def main():
     tracker = lb.PrimaryUserTracker()
     emotion_recognizer = lb.EmotionRecognizer()
     eye_contact_detector = lb.EyeContactDetector()
-    gesture_detector = lb.GestureDetector()
+    hand_gesture_recognizer = lb.HandGestureRecognizer(gesture_recognizer)
     occlusion_detector = lb.CameraOcclusionDetector()
 
     decision_engine = RuleBasedDecisionEngine()
@@ -274,9 +278,13 @@ def main():
     print("C线/D线的子进程还没就绪时，对应字段会是初始占位值，就绪后才会有真实数据\n")
 
     try:
-        _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
-                  gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
-                  decision_engine, audio_reader, dline_reader, start_time)
+        # _run_loop()可能因为中途摄像头重连而返回一个跟传入时不同的cap对象(见
+        # lb.reconnect_camera_with_retry())，这里用返回值覆盖，确保finally里
+        # release()的是真正当前生效的句柄。
+        cap = _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+                         hand_gesture_recognizer, occlusion_detector,
+                         face_landmarker,
+                         decision_engine, audio_reader, dline_reader, start_time)
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
     finally:
@@ -294,22 +302,27 @@ def main():
         cap.release()
         cv2.destroyAllWindows()
         face_landmarker.close()
-        pose_landmarker.close()
+        gesture_recognizer.close()
 
 
 def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
-              gesture_detector, occlusion_detector, face_landmarker, pose_landmarker,
+              hand_gesture_recognizer, occlusion_detector,
+              face_landmarker,
               decision_engine, audio_reader, dline_reader, start_time):
     prev_identity_version = tracker.identity_version
     last_timestamp_ms = -1
     last_state_print_time = 0.0
-    prev_gesture = "none"  # 用于判断gesture是不是刚变成wave/reach(边沿触发，喂给决策引擎的events)
 
     while True:
         ret, frame = cap.read()
         if not ret:
-            print("读取画面失败")
-            break
+            # 摄像头读取失败，不直接崩溃退出——自动重连，见lb.reconnect_camera_with_retry()
+            # 的说明。跟D线串口的重连逻辑是同一类修复。
+            print(f"\n[{time.strftime('%H:%M:%S')}] 摄像头读取失败(可能被拔出/"
+                  f"被其他程序占用/系统唤醒异常)，尝试重连...")
+            cap.release()
+            cap = lb.reconnect_camera_with_retry()
+            continue
 
         frame_height, frame_width = frame.shape[:2]
         now = time.time()
@@ -340,16 +353,18 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         if tracker.identity_version != prev_identity_version:
             emotion_recognizer.reset()
             eye_contact_detector.reset()
-            gesture_detector.reset()
+            hand_gesture_recognizer.reset()
             prev_identity_version = tracker.identity_version
 
-        # ---------- B.5/B.6/B.7/B.8：只有主用户存在时才跑 ----------
+        # ---------- B.5/B.6/B.7/B.9：只有主用户存在时才跑，B.8只剩遮挡摄像头状态 ----------
         face_detected = False
         cropped_display = None
         face_emotion = "unknown"
         eye_contact = False
         head_pose = None
         gesture = "none"
+        hand_gesture = "none"
+        hand_gesture_score = 0.0
 
         if primary_user is not None:
             crop_box = lb.crop_primary_user_region(frame, primary_user["bbox"])
@@ -382,33 +397,31 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
             if is_occluded:
                 gesture = "cover_camera"
+                hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
             else:
-                crop_h, crop_w = cropped_display.shape[:2]
-                pose_landmarks = lb.detect_pose_landmarks(cropped_display, pose_landmarker, timestamp_ms)
-                if pose_landmarks is not None:
-                    lb.draw_wrist_and_shoulder_manual(cropped_display, pose_landmarks)
-                gesture, _ = gesture_detector.update(pose_landmarks, crop_w, crop_h, now)
+                hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(
+                    cropped_display, now, timestamp_ms
+                )
         else:
             if is_occluded:
                 gesture = "cover_camera"
-            else:
-                gesture, _ = gesture_detector.update(None, 0, 0, now)
+            hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
 
         # ---------- B.10：汇总VisionState(直接复用line_b_dev的build_vision_state) ----------
         vision_state = lb.build_vision_state(
             person_present, primary_user, tracker, distance_trend, distance_level,
             face_detected, face_emotion, eye_contact, gesture,
+            hand_gesture, hand_gesture_score,
         )
 
         # ---------- 决策引擎：喂入VisionState + 真实的AudioState(C线) + TouchState/SafetyState(D线) ----------
         audio_state, audio_events = audio_reader.read()
         touch_state, safety_state, physical_state = dline_reader.read()
 
-        gesture_just_detected = gesture in ("wave", "reach") and prev_gesture not in ("wave", "reach")
-        prev_gesture = gesture
-
+        # gesture_just_detected(挥手/伸手边沿触发事件)已随B.8整体移除。open_palm的
+        # "刚出现"边沿触发改由EUIEngine内部HAND_GESTURE_DELTA机制处理(_prev_hand_gesture
+        # 对比)，不需要这里额外计算事件，见decision_engine.py。
         events = dict(audio_events)  # loud_noise/keyword_just_detected/command_stop_just_detected/environmental_play_just_detected
-        events["gesture_just_detected"] = gesture_just_detected
 
         decision = decision_engine.update(vision_state, audio_state, touch_state=touch_state,
                                            safety_state=safety_state, physical_state=physical_state,
@@ -438,7 +451,8 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         line1 = (f"person_present={person_present}  "
                  f"primary_user_detected={primary_user_detected}{lost_status}")
-        line2 = f"distance_trend={distance_trend}  distance_level={distance_level}  gesture={gesture}"
+        line2 = (f"distance_trend={distance_trend}  distance_level={distance_level}  "
+                 f"gesture={gesture}  hand_gesture={hand_gesture}({hand_gesture_score:.2f})")
         line3 = f"face_emotion={face_emotion}  eye_contact={eye_contact}"
         line4 = (f"speech_detected={audio_state['speech_detected']}  "
                  f"keyword={audio_state['keyword']}  "
@@ -472,9 +486,6 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         cv2.imshow("Bombu Live Demo", frame)
 
-        if cropped_display is not None and cropped_display.size > 0:
-            cv2.imshow("Primary User Crop (from line_b_dev)", cropped_display)
-
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q") or key == 27:
             break
@@ -483,6 +494,9 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 break
         except cv2.error:
             break
+
+    # 把最终在用的cap对象(可能中途重连过)返回给调用方，见main()里的说明
+    return cap
 
 
 if __name__ == "__main__":

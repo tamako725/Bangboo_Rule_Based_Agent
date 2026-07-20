@@ -13,23 +13,31 @@
     B.7 对视检测（eye_contact）
         复用B.5的关键点，用OpenCV solvePnP算头部yaw/pitch角度，
         简化方案：只用头部朝向近似判断，不做虹膜级别的精细视线估计。
-    B.8 手势检测（挥手/伸手/遮挡摄像头）—— 遮挡摄像头准确率良好，
-        挥手/伸手区分度仍需优化(已知问题，见下方"已知待优化项")，暂不阻塞整体pipeline。
-    B.10 输出格式：build_vision_state() 把B.2-B.8所有信号收拢成统一的VisionState结构，
+    B.8 摄像头遮挡检测 —— 之前这里还包含挥手/伸手检测(基于Pose手腕关键点的时间序列
+        动态轨迹判断)，但那套方法在摄像头晃动/双手交叉抱胸/自然下垂等场景下误判率
+        一直压不下去(尝试过肩宽归一化、几何静止区门控、CTR-GCN骨架动作识别模型等
+        多版方案，见git历史)，已整体移除，改用B.9的静态手型判断承担"挥手/伸手"这个
+        交互信号的角色(见下面B.9的说明)。遮挡摄像头检测部分保留，独立于人体检测。
+    B.9 静态手型识别 —— 用MediaPipe自带Gesture Recognizer任务模型，识别7类
+        (点赞/倒竖大拇指/比耶/握拳/张开手掌/指向/爱你手势)，输出到VisionState的
+        hand_gesture/hand_gesture_score字段。张开手掌(open_palm)现在承担"用户在跟
+        机器人挥手/伸手互动"这个语义信号(decision_engine.py消费)：静态手型判断不看
+        运动轨迹，只看当前这一帧手是什么形状，天然不会被摄像头晃动/交叉抱胸/自然
+        下垂这些静态姿态误触发(手指在这些姿态下通常是蜷起或被遮挡的，很难被识别成
+        open_palm)，用它换掉原来那套基于动态轨迹的判断。代价是不再区分"挥手"和
+        "伸手"这两种具体动作，只保留"发生了一次开放手掌的互动信号"这一种粒度——
+        decision_engine那边本来就是把wave/reach当同一种强信号处理，语义上没有损失。
+        目前只接了MediaPipe默认支持的这7类，竖中指/OK手势/双手比心/飞吻等默认模型
+        不支持的手势不在这次范围内。
+    B.10 输出格式：build_vision_state() 把B.2-B.9所有信号收拢成统一的VisionState结构，
         这是线路B对外交付给线路E的最终接口，控制台每秒打印一次当前状态供检查。
-
-已知待优化项(不阻塞pipeline，后续单独处理)：
-    - B.8 挥手/伸手的区分度还不够理想，双手环抱等场景下偶尔仍会误判，是否替换为检测人体骨骼线条的角度变化来进行判断
-      已尝试：肩宽归一化、均值穿越振荡检测、标准差替代极差、手腕锁定防跳变，
-      距离判定依赖检测框，不是很准确。是否可以以人脸的大小作为距离参考
-      
 
 运行方式：
     pip install ultralytics opencv-python mediapipe deepface tf-keras numpy
 
     首次运行会自动下载两个模型文件：
         face_landmarker.task (人脸关键点)
-        pose_landmarker_lite.task (人体姿态关键点)
+        gesture_recognizer.task (B.9静态手势识别)
     需要能访问 storage.googleapis.com，下载一次后会缓存在当前目录，
     以后运行不会重复下载。
     DeepFace首次运行也会自动下载它自己的表情识别模型权重，同样只需一次。
@@ -37,7 +45,7 @@
     python line_b_dev.py
 
 按 q 退出。
-会弹出两个窗口：主画面（检测框+状态栏）+ 主用户裁剪区域（人脸/姿态关键点+头部朝向可视化）。
+会弹出两个窗口：主画面（检测框+状态栏）+ 主用户裁剪区域（人脸关键点+头部朝向可视化）。
 控制台每秒打印一次完整的VisionState结构，格式为: [VisionState] {...}
 """
 
@@ -87,15 +95,6 @@ FACE_MIN_DETECTION_CONFIDENCE = 0.5
 FACE_MIN_PRESENCE_CONFIDENCE = 0.5
 FACE_MIN_TRACKING_CONFIDENCE = 0.5
 
-POSE_LANDMARKER_MODEL_PATH = "pose_landmarker_lite.task"
-POSE_LANDMARKER_MODEL_URL = (
-    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
-    "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
-)
-POSE_MIN_DETECTION_CONFIDENCE = 0.5
-POSE_MIN_PRESENCE_CONFIDENCE = 0.5
-POSE_MIN_TRACKING_CONFIDENCE = 0.5
-
 # ---------- B.6 配置区 ----------
 # 表情识别，7类标准FER类别，与线路C语音情绪识别的类别体系保持一致
 EMOTION_INFER_INTERVAL_SECONDS = 0.6   # 推理间隔，约1.7Hz，落在文档要求的1-2Hz区间
@@ -127,42 +126,69 @@ FACE_LANDMARK_INDEX_RIGHT_EYE_RIGHT_CORNER = 263
 FACE_LANDMARK_INDEX_LEFT_MOUTH_CORNER = 61
 FACE_LANDMARK_INDEX_RIGHT_MOUTH_CORNER = 291
 
-# ---------- B.8 配置区 ----------
-# 挥手 / 伸手：用MediaPipe Pose(不是Hands)的手腕/肩膀关键点，近距离更鲁棒
-POSE_LANDMARK_LEFT_SHOULDER = 11
-POSE_LANDMARK_RIGHT_SHOULDER = 12
-POSE_LANDMARK_LEFT_WRIST = 15
-POSE_LANDMARK_RIGHT_WRIST = 16
-POSE_MIN_VISIBILITY = 0.5          # 关键点可见度低于这个值不采纳
+# ---------- B.9 配置区 ----------
+# 静态手型识别(点赞/倒竖大拇指/比耶/握拳/张开手掌/指向/爱你手势)，用MediaPipe
+# 自带的Gesture Recognizer任务模型，直接对"静态手型"分类(手指摆成什么形状)，
+# 输出到VisionState的"hand_gesture"/"hand_gesture_score"字段。
+#
+# 张开手掌(open_palm)承担了原来B.8(已移除)的"挥手/伸手互动信号"角色，
+# 见文件顶部docstring的说明。
+#
+# 默认模型能识别7类(不含"未识别到手势"这个兜底类)：
+#   Closed_Fist(握拳) / Open_Palm(张开手掌) / Pointing_Up(指向) /
+#   Thumb_Down(倒竖大拇指) / Thumb_Up(点赞) / Victory(比耶) / ILoveYou(爱你手势，形状接近比心)
+# 竖中指/OK手势/双手比心/飞吻等默认模型不支持的手势，不在这次范围内(后续如果需要，
+# 要么额外训练自定义手势分类器，要么走云端VLM兜底，这次先只接默认这7类)。
+GESTURE_RECOGNIZER_MODEL_PATH = "gesture_recognizer.task"
+GESTURE_RECOGNIZER_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/"
+    "gesture_recognizer/float16/latest/gesture_recognizer.task"
+)
+HAND_GESTURE_MIN_HAND_DETECTION_CONFIDENCE = 0.5
+HAND_GESTURE_MIN_HAND_PRESENCE_CONFIDENCE = 0.5
+HAND_GESTURE_MIN_TRACKING_CONFIDENCE = 0.5
+HAND_GESTURE_MIN_SCORE = 0.6   # 模型给出的类别置信度低于这个值时当成"none"，避免模型犹豫不决
+                                # 时给出的低置信度类别污染下游判断(占位值，需实测校准)
+HAND_GESTURE_SMOOTHING_WINDOW_SECONDS = 0.5  # 短窗口多数投票平滑，跟B.6/B.7/B.8同样的做法，
+                                # 避免单帧误判导致手势标签来回跳变
 
-GESTURE_WINDOW_SECONDS = 1.0       # 挥手/伸手判断的时间窗口，对应文档"最近约1秒"
-WAVE_MIN_MEAN_CROSSINGS = 2        # 窗口内手腕x坐标穿越"窗口均值"的次数超过这个值，是挥手的必要条件之一
-                                    # (比逐帧比较相邻位移的方向更抗噪声，这是标准的振荡检测思路)
-WAVE_MIN_AMPLITUDE_SHOULDER_RATIO = 0.15  # 挥手摆动幅度(标准差，不是极差)至少要达到肩宽的这个比例
-                                    # 注意：改用标准差衡量幅度后，数值范围比之前用"最大-最小"算的极差要小，
-                                    # 这是全新校准过的占位值，同样需要现场重新实测调整
-                                    # 用肩宽而不是裁剪区域宽度做参照：肩宽是相对稳定的身体尺度，
-                                    # 不受人离摄像头远近、裁剪框大小变化的影响，比之前的方案更鲁棒
-REACH_GROWTH_THRESHOLD = 0.8       # 手腕-肩膀距离增长倍数超过这个值，是伸手的必要条件之一(已按实测校准)
-                                    # 注意：这个值<1.0，意味着"距离没有明显缩小"就算满足，
-                                    # 实际筛选作用主要靠另一个条件(横向摆动幅度要小)，
-                                    # 如果发现手静止不动也被误判成reach，可以把这个值调到略大于1.0(如1.05)，
-                                    # 要求距离确实有一点点增长，把"静止"和"真的在伸展"区分开
-REACH_MAX_AMPLITUDE_SHOULDER_RATIO = 0.15  # 伸手时横向摆动幅度(标准差)不能超过肩宽的这个比例，排除挥手动作
-                                    # (同样因改用标准差而重新校准，需与WAVE_MIN_AMPLITUDE_SHOULDER_RATIO配合调整)
-WRIST_SWITCH_TOLERANCE_SECONDS = 0.5  # 锁定的手腕连续这么久检测不到/不可见，才允许切换到另一只手
-                                    # (避免双手环抱等场景下，逐帧重新选"可见度更高的手"导致追踪点在左右手间跳变，
-                                    #  被误判成大幅摆动)
-GESTURE_LABEL_SMOOTHING_WINDOW_SECONDS = 0.5  # 手势分类结果的多数投票平滑窗口，避免同一个动作里来回跳变
+# MediaPipe原始类别名 -> 项目内统一使用的手势标签(snake_case，跟gesture字段的wave/reach/
+# none/cover_camera风格保持一致)。"Unknown"是模型本身在极低置信度时可能给出的类别，
+# 这里跟"None"一起统一映射成"none"，不额外区分。
+HAND_GESTURE_CATEGORY_MAP = {
+    "None": "none",
+    "Unknown": "none",
+    "Closed_Fist": "fist",
+    "Open_Palm": "open_palm",
+    "Pointing_Up": "pointing_up",
+    "Thumb_Down": "thumbs_down",
+    "Thumb_Up": "thumbs_up",
+    "Victory": "victory",
+    "ILoveYou": "love_you",
+}
 
 # 遮挡摄像头：纯图像统计特征，不依赖任何关键点检测，且要在全画面上跑
 # (遮挡整个镜头时，人体检测本身也会失效，不能依赖裁剪区域)
+#
+# 实测反馈(务必看)：原来把"person检测连续失败"当成跟另外3个图像信号平级的投票项，
+# 导致空房间/没人在画面里(完全正常的场景，不代表遮挡)时白送1票，只需要肤色HSV
+# 这种粗糙阈值再蹭上1票(木门框/暖色墙面/海报肤色配色都很容易误触发)，就跨过
+# MIN_SIGNALS=2误判成cover_camera。person检测失败只是"镜头真被挡住时会伴随发生的
+# 副作用"，不该被当成能独立触发遮挡判定的证据，现在只保留在debug_info里参考，
+# 不再计入投票，只用真正跟"镜头被挡住"直接相关的3个图像信号(亮度骤降/清晰度骤降/
+# 肤色占比骤增)投票判定。
 OCCLUSION_BRIGHTNESS_DROP_RATIO = 0.5   # 当前亮度低于基线均值的这个比例，算骤降(占位，需实测)
 OCCLUSION_BLUR_VARIANCE_THRESHOLD = 50.0  # Laplacian方差低于这个值，算模糊/失焦(占位，需实测)
 OCCLUSION_SKIN_RATIO_THRESHOLD = 0.6    # 肤色像素占比超过这个值，算异常(占位，需实测)
-OCCLUSION_DETECTION_FAIL_STREAK = 5     # 连续这么多帧person检测失败，也算一个信号
-OCCLUSION_MIN_SIGNALS = 2               # 至少命中这么多个信号才判定遮挡，避免单一指标误判
+OCCLUSION_DETECTION_FAIL_STREAK = 5     # 连续这么多帧person检测失败，仅记录在debug_info里，
+                                         # 不计入投票(原因见上面的实测反馈)
+OCCLUSION_MIN_SIGNALS = 2               # 3个图像信号里至少命中这么多个才判定遮挡，避免单一指标误判
 OCCLUSION_BASELINE_EMA_ALPHA = 0.05     # 亮度基线的指数滑动平均系数
+OCCLUSION_BASELINE_MAX_STALE_SECONDS = 20.0  # 亮度基线最长冻结这么久(遮挡期间不更新基线，
+                                         # 避免被异常低亮度污染)，超过这个时长还没解除遮挡判定，
+                                         # 强制用当前亮度重新校准基线，防止一次误判后基线
+                                         # 永久冻结、导致误判自我锁定再也解不开(这次这个截图
+                                         # 场景疑似就是卡在了这种自锁状态)
 
 
 def ensure_face_landmarker_model():
@@ -173,12 +199,35 @@ def ensure_face_landmarker_model():
         print(f"下载完成: {FACE_LANDMARKER_MODEL_PATH}")
 
 
-def ensure_pose_landmarker_model():
-    """首次运行时自动下载人体姿态关键点模型文件，之后运行直接复用本地缓存"""
-    if not os.path.exists(POSE_LANDMARKER_MODEL_PATH):
-        print("首次运行，下载人体姿态关键点模型...")
-        urllib.request.urlretrieve(POSE_LANDMARKER_MODEL_URL, POSE_LANDMARKER_MODEL_PATH)
-        print(f"下载完成: {POSE_LANDMARKER_MODEL_PATH}")
+def ensure_gesture_recognizer_model():
+    """首次运行时自动下载静态手势识别模型文件(B.9)，之后运行直接复用本地缓存"""
+    if not os.path.exists(GESTURE_RECOGNIZER_MODEL_PATH):
+        print("首次运行，下载手势识别模型...")
+        urllib.request.urlretrieve(GESTURE_RECOGNIZER_MODEL_URL, GESTURE_RECOGNIZER_MODEL_PATH)
+        print(f"下载完成: {GESTURE_RECOGNIZER_MODEL_PATH}")
+
+
+def reconnect_camera_with_retry(camera_index: int = 0):
+    """
+    摄像头读取失败(设备被拔出/系统休眠唤醒后驱动异常/被其他程序抢占等)后，不断尝试
+    重新打开摄像头，而不是让调用方直接崩溃退出——道理跟D线串口的
+    reconnect_serial_with_retry()(见line_d_dev.py)完全一样，这两处是同一类"外部
+    硬件I/O瞬时故障不该让整个进程挂掉"的问题。
+
+    重试间隔指数退避(1s -> 2s -> 4s -> ... 封顶10s)，避免设备真的拔出不用时还在
+    疯狂重试刷屏；重新打开成功后会打印一条明确提示。这个函数不会返回失败(只会
+    不断重试)，只在收到KeyboardInterrupt时才会往外抛，交给调用方处理退出。
+    """
+    wait_seconds = 1.0
+    while True:
+        time.sleep(wait_seconds)
+        cap = cv2.VideoCapture(camera_index)
+        if cap.isOpened():
+            print(f"[{time.strftime('%H:%M:%S')}] 摄像头重连成功。\n")
+            return cap
+        cap.release()
+        print(f"[{time.strftime('%H:%M:%S')}] 摄像头重连失败，{wait_seconds:.0f}秒后重试...")
+        wait_seconds = min(wait_seconds * 2, 10.0)
 
 
 def compute_area_ratio(bbox, frame_width, frame_height):
@@ -254,45 +303,6 @@ def detect_face_landmarks(frame, crop_box, face_landmarker, timestamp_ms):
     # num_faces=1，只会有一张脸
     landmarks = result.face_landmarks[0]
     return cropped, landmarks
-
-
-def detect_pose_landmarks(cropped_bgr, pose_landmarker, timestamp_ms):
-    """
-    在已经裁剪出的主用户区域内跑人体姿态关键点检测 (Tasks API版本)，
-    复用B.5同一块裁剪区域，不重新裁剪。
-    检测不到姿态时返回None，不抛异常。
-    """
-    if cropped_bgr is None or cropped_bgr.size == 0:
-        return None
-
-    rgb_cropped = cv2.cvtColor(cropped_bgr, cv2.COLOR_BGR2RGB)
-    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_cropped)
-
-    result = pose_landmarker.detect_for_video(mp_image, timestamp_ms)
-
-    if not result.pose_landmarks:
-        return None
-
-    # num_poses=1，只会有一个人的姿态
-    return result.pose_landmarks[0]
-
-
-def draw_wrist_and_shoulder_manual(image, pose_landmarks):
-    """
-    手动画出手腕和肩膀关键点，方便调试挥手/伸手判断，不依赖mp.solutions.drawing_utils
-    """
-    h, w = image.shape[:2]
-    indices_to_draw = [
-        POSE_LANDMARK_LEFT_SHOULDER, POSE_LANDMARK_RIGHT_SHOULDER,
-        POSE_LANDMARK_LEFT_WRIST, POSE_LANDMARK_RIGHT_WRIST,
-    ]
-    for idx in indices_to_draw:
-        lm = pose_landmarks[idx]
-        if lm.visibility < POSE_MIN_VISIBILITY:
-            continue
-        x = int(lm.x * w)
-        y = int(lm.y * h)
-        cv2.circle(image, (x, y), 6, (255, 0, 255), -1)
 
 
 def draw_face_landmarks_manual(image, landmarks):
@@ -569,10 +579,16 @@ def compute_skin_ratio(image_bgr):
     """
     肤色像素占比(粗略HSV阈值判断，不追求精确)，
     对应文档B.8"肤色像素占比骤增(颜色直方图判断)"信号。
+
+    实测反馈：原来的范围(S下限30、H上限25)太宽，木门框/暖色墙面/浅色木质家具这类
+    常见室内暖色调很容易被一并算进"肤色"，导致空房间也能被判定成高肤色占比、
+    误触发遮挡。收紧到S下限60(排除低饱和度的浅木色/米白墙面这类"发灰"的暖色)、
+    H上限20(缩小色相范围，更贴近典型肤色而不是泛泛的橙棕色系)，减少这类误判。
+    仍然是粗糙阈值，不是精确肤色分割，指望它能完全不误判不现实。
     """
     hsv = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV)
-    lower_skin = np.array([0, 30, 60], dtype=np.uint8)
-    upper_skin = np.array([25, 180, 255], dtype=np.uint8)
+    lower_skin = np.array([0, 60, 60], dtype=np.uint8)
+    upper_skin = np.array([20, 180, 255], dtype=np.uint8)
     mask = cv2.inRange(hsv, lower_skin, upper_skin)
     return float(np.count_nonzero(mask)) / mask.size
 
@@ -583,13 +599,22 @@ class CameraOcclusionDetector:
     纯图像统计特征，不依赖任何关键点检测；在全画面上跑(不是裁剪区域)，
     因为遮挡整个镜头时，人体检测本身也会失效，裁剪区域可能根本不存在。
 
-    四个信号：亮度骤降 / 清晰度骤降 / 肤色像素占比骤增 / person检测连续失败，
-    至少命中 OCCLUSION_MIN_SIGNALS 个才判定为遮挡，避免单一指标误判。
+    投票信号：亮度骤降 / 清晰度骤降 / 肤色像素占比骤增，这3个才是真正跟"镜头被
+    实物挡住"直接相关的图像特征，至少命中 OCCLUSION_MIN_SIGNALS 个才判定为遮挡。
+
+    person检测连续失败(detection_fail_streak)不计入投票——它只是"镜头真被挡住时
+    会伴随发生的副作用"，不是能独立证明遮挡的证据：画面里没有人是完全正常的场景
+    (没人在摄像头前、人刚好走出画面等)，如果把这个也算一票，相当于没人在画面里
+    时就已经"白送"了一票，只需要另外1个信号误触发(比如肤色阈值被木门框/暖色墙面
+    蹭到)就会跨过MIN_SIGNALS判定成遮挡——这正是实测中空房间被误判成cover_camera
+    的根因。这个字段仍然会计算并保留在debug_info里，只是不参与投票。
     """
 
     def __init__(self):
         self.brightness_baseline = None  # 亮度基线，指数滑动平均，只在没遮挡时更新
         self.detection_fail_streak = 0
+        self._baseline_frozen_since = None  # 基线开始被冻结(判定为遮挡)的时间点，
+                                             # 用于OCCLUSION_BASELINE_MAX_STALE_SECONDS超时强制校准
 
     def update(self, frame, person_present, now):
         """
@@ -615,227 +640,121 @@ class CameraOcclusionDetector:
             signals_hit += 1
         if skin_ratio > OCCLUSION_SKIN_RATIO_THRESHOLD:
             signals_hit += 1
-        if self.detection_fail_streak >= OCCLUSION_DETECTION_FAIL_STREAK:
-            signals_hit += 1
 
         is_occluded = signals_hit >= OCCLUSION_MIN_SIGNALS
 
-        # 只在没有遮挡时更新基线，避免遮挡期间的异常低亮度污染了"正常"基线
+        # 基线更新：正常情况下只在没有遮挡时更新，避免遮挡期间的异常低亮度污染了
+        # "正常"基线。但如果一直被判定为遮挡(不管是真遮挡还是误判)超过
+        # OCCLUSION_BASELINE_MAX_STALE_SECONDS，强制用当前亮度重新校准基线——
+        # 否则基线一旦被冻结就再也没有机会更新，如果是误判(比如光线本身缓慢变化
+        # 导致基线逐渐偏离现实)，会陷入"基线跟现实差距越来越大->更容易触发亮度骤降
+        # 信号->一直判定为遮挡->基线永远没机会更新"的自锁死循环，真遮挡持续这么久
+        # 也不太可能是"手一直按着不放"，重新校准更合理。
         if not is_occluded:
+            self._baseline_frozen_since = None
             alpha = OCCLUSION_BASELINE_EMA_ALPHA
             self.brightness_baseline = (1 - alpha) * self.brightness_baseline + alpha * brightness
+        else:
+            if self._baseline_frozen_since is None:
+                self._baseline_frozen_since = now
+            elif now - self._baseline_frozen_since >= OCCLUSION_BASELINE_MAX_STALE_SECONDS:
+                self.brightness_baseline = brightness
+                self._baseline_frozen_since = now
 
         debug_info = {
             "brightness": brightness,
             "blur_variance": blur_variance,
             "skin_ratio": skin_ratio,
             "signals_hit": signals_hit,
+            "detection_fail_streak": self.detection_fail_streak,  # 仅供调试参考，不参与投票
         }
         return is_occluded, debug_info
 
 
-class GestureDetector:
+class HandGestureRecognizer:
     """
-    对应文档 B.8：挥手 / 伸手检测。
-    用MediaPipe Pose(不是Hands)的手腕/肩膀关键点，基于时间窗口判断动态手势：
-    - 挥手：窗口内手腕x坐标"穿越窗口均值"的次数够多 **且** 摆动幅度(相对肩宽归一化)够大
-    - 伸手：窗口内手腕-肩膀距离持续增长 **且** 横向摆动幅度(相对肩宽)较小
-    用肩宽做归一化参照，而不是裁剪区域宽度：肩宽是相对稳定的身体尺度，
-    不受人离摄像头远近、裁剪框大小变化的影响，比之前用裁剪区域宽度做参照更鲁棒。
-    振荡判断用"穿越窗口均值次数"，比逐帧比较相邻位移方向更抗噪声(标准振荡检测思路)。
-    摆动幅度用标准差而不是极差(最大-最小)衡量，对单帧异常检测更鲁棒。
-    手腕选择采用"锁定+容忍切换"策略，不逐帧重新选可见度更高的那只手，
-    避免双手环抱等场景下追踪点在左右手间来回跳变，被误判成大幅摆动。
-    最终输出结果在短窗口内做多数投票平滑，避免同一个动作过程里标签来回跳。
+    对应文档 B.9：静态手型识别。
+    用MediaPipe Gesture Recognizer任务模型，直接对"手指摆成什么形状"分类。
+    张开手掌(open_palm)承担了原来B.8(已移除，见文件顶部docstring)的"挥手/伸手互动
+    信号"角色，由decision_engine.py消费。
+
+    默认模型能识别的类别见 HAND_GESTURE_CATEGORY_MAP，模型本身还会输出"None"(没检测到
+    明确手势，但检测到了手)以及检测不到手的情况(result.gestures为空列表)，两者都统一
+    映射成本项目的"none"标签。
+
+    低置信度(< HAND_GESTURE_MIN_SCORE)的分类结果也当成"none"处理，不采纳模型犹豫不决
+    时给出的低置信度类别。
+
+    最终输出结果用短窗口多数投票平滑，跟B.6/B.7/B.8一致的做法，避免单帧误判导致标签
+    来回跳变。
     """
 
-    def __init__(self):
-        self.wrist_x_history = deque()      # [(timestamp, wrist_x_px), ...]，用于挥手判断
-        self.arm_length_history = deque()   # [(timestamp, wrist_to_shoulder_dist_px), ...]，用于伸手判断
-        self.label_vote_history = deque()   # [(timestamp, raw_label), ...]，用于最终输出的平滑
-        self.tracked_wrist_side = None      # "left" 或 "right"，锁定追踪的手腕，避免帧间来回切换手腕
-        self.wrist_invisible_since = None   # 锁定的手腕从什么时候开始持续不可见
+    def __init__(self, recognizer):
+        self._recognizer = recognizer
+        self.vote_history = deque()  # [(timestamp, label), ...]
+        self.current_gesture = "none"
+        self.current_score = 0.0
 
     def reset(self):
-        """主用户身份变化时调用"""
-        self.wrist_x_history.clear()
-        self.arm_length_history.clear()
-        self.label_vote_history.clear()
-        self.tracked_wrist_side = None
-        self.wrist_invisible_since = None
-
-    def _trim(self, history, now, window_seconds=GESTURE_WINDOW_SECONDS):
-        while history and now - history[0][0] > window_seconds:
-            history.popleft()
-
-    def _count_mean_crossings(self, history):
-        """
-        统计窗口内数值穿越"窗口自身均值"的次数。
-        比逐帧比较相邻帧位移方向更抗噪声：单帧的小抖动很容易在相邻帧比较里被误判成一次
-        "方向变化"，但穿越均值这种统计方式对这种局部噪声不敏感，是更标准的振荡检测思路。
-        """
-        if len(history) < 3:
-            return 0
-        xs = [x for _, x in history]
-        mean_x = sum(xs) / len(xs)
-        signs = [1 if x > mean_x else -1 for x in xs]
-        crossings = 0
-        for i in range(1, len(signs)):
-            if signs[i] != signs[i - 1]:
-                crossings += 1
-        return crossings
-
-    def _compute_std(self, history):
-        """
-        计算窗口内数值的标准差，代替"最大值减最小值"衡量摆动幅度。
-        用标准差的原因：极差(max-min)只看两个端点，一帧关键点检测抖动/误检就能把它撑得很大；
-        标准差是对窗口内所有样本的综合统计，单个异常帧的影响会被摊薄，抗噪声能力强得多。
-        """
-        if len(history) < 2:
-            return 0.0
-        xs = [x for _, x in history]
-        mean_x = sum(xs) / len(xs)
-        variance = sum((x - mean_x) ** 2 for x in xs) / len(xs)
-        return variance ** 0.5
-
-    def _classify_raw(self, shoulder_width_px):
-        """
-        基于当前窗口内的历史数据，给出这一帧的原始分类(还没做平滑)。
-        返回 (label, debug_info_dict)，debug_info用于现场校准阈值。
-        """
-        if len(self.wrist_x_history) < 3 or shoulder_width_px <= 0:
-            return "none", {}
-
-        std_x = self._compute_std(self.wrist_x_history)
-        amplitude_ratio = std_x / shoulder_width_px
-        mean_crossings = self._count_mean_crossings(self.wrist_x_history)
-
-        debug_info = {"amplitude_ratio": amplitude_ratio, "mean_crossings": mean_crossings}
-
-        # 挥手：穿越均值次数够 + 摆动幅度(相对肩宽)也够大，两个条件都满足才算
-        is_wave = (
-            mean_crossings >= WAVE_MIN_MEAN_CROSSINGS
-            and amplitude_ratio >= WAVE_MIN_AMPLITUDE_SHOULDER_RATIO
-        )
-        if is_wave:
-            return "wave", debug_info
-
-        # 伸手：手臂长度持续增长 + 横向摆动幅度(相对肩宽)较小，排除挥手动作附带的长度波动
-        if len(self.arm_length_history) >= 2:
-            earliest_time, earliest_len = self.arm_length_history[0]
-            latest_time, latest_len = self.arm_length_history[-1]
-            if latest_time - earliest_time >= GESTURE_WINDOW_SECONDS * 0.5 and earliest_len > 0:
-                growth = latest_len / earliest_len
-                lateral_amplitude_ok = amplitude_ratio < REACH_MAX_AMPLITUDE_SHOULDER_RATIO
-                debug_info["arm_growth"] = growth
-                if growth > REACH_GROWTH_THRESHOLD and lateral_amplitude_ok:
-                    return "reach", debug_info
-
-        return "none", debug_info
+        """主用户身份变化时调用，避免上一个人的手势数据污染新人的判断"""
+        self.vote_history.clear()
+        self.current_gesture = "none"
+        self.current_score = 0.0
 
     def _majority_label(self):
-        if not self.label_vote_history:
-            return "unknown"
+        if not self.vote_history:
+            return "none"
         counts = {}
-        for _, label in self.label_vote_history:
+        for _, label in self.vote_history:
             counts[label] = counts.get(label, 0) + 1
         return max(counts, key=counts.get)
 
-    def update(self, pose_landmarks, crop_width, crop_height, now):
+    def _trim(self, now):
+        while self.vote_history and now - self.vote_history[0][0] > HAND_GESTURE_SMOOTHING_WINDOW_SECONDS:
+            self.vote_history.popleft()
+
+    def update(self, cropped_bgr, now, timestamp_ms):
         """
-        每帧调用一次。pose_landmarks为None代表没检测到姿态。
-        返回 (手势标签, debug_info_dict)
-            手势标签: "wave" / "reach" / "none" / "unknown"(平滑后的结果)
-            debug_info: 用于现场校准阈值，肩膀/手腕不可见时可能是空字典
+        每帧调用一次。cropped_bgr为None(或空)代表这一帧没有可用画面(比如没有主用户/
+        摄像头被遮挡)，直接产生一个"none"样本，不跳过、不报错。
+        返回 (手势标签, 这一帧原始识别的置信度分数——注意是"这一帧"的原始分数，不是
+        平滑后标签对应的分数，仅供调试参考)。
         """
-        debug_info = {}
+        raw_label = "none"
+        raw_score = 0.0
 
-        if pose_landmarks is None:
-            self._trim(self.wrist_x_history, now)
-            self._trim(self.arm_length_history, now)
-            self._trim(self.label_vote_history, now, GESTURE_LABEL_SMOOTHING_WINDOW_SECONDS)
-            self.tracked_wrist_side = None  # 姿态整个都没了，锁定失效，下次重新选
-            self.wrist_invisible_since = None
-            return self._majority_label(), debug_info
+        if cropped_bgr is not None and cropped_bgr.size > 0:
+            rgb_cropped = cv2.cvtColor(cropped_bgr, cv2.COLOR_BGR2RGB)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_cropped)
+            result = self._recognizer.recognize_for_video(mp_image, timestamp_ms)
 
-        left_wrist = pose_landmarks[POSE_LANDMARK_LEFT_WRIST]
-        right_wrist = pose_landmarks[POSE_LANDMARK_RIGHT_WRIST]
-        left_shoulder = pose_landmarks[POSE_LANDMARK_LEFT_SHOULDER]
-        right_shoulder = pose_landmarks[POSE_LANDMARK_RIGHT_SHOULDER]
+            if result.gestures:
+                # num_hands=1，只会有一只手的识别结果
+                top_category = result.gestures[0][0]
+                raw_score = top_category.score
+                if raw_score >= HAND_GESTURE_MIN_SCORE:
+                    raw_label = HAND_GESTURE_CATEGORY_MAP.get(top_category.category_name, "none")
 
-        # 手腕选择：优先沿用之前锁定的那一侧，不逐帧重新选，
-        # 避免双手环抱等场景下，可见度来回反超导致追踪点在左右手间跳变，被误判成大幅摆动
-        if self.tracked_wrist_side is None:
-            if left_wrist.visibility >= right_wrist.visibility:
-                self.tracked_wrist_side = "left"
-            else:
-                self.tracked_wrist_side = "right"
-
-        if self.tracked_wrist_side == "left":
-            wrist, shoulder = left_wrist, left_shoulder
-            other_wrist = right_wrist
-        else:
-            wrist, shoulder = right_wrist, right_shoulder
-            other_wrist = left_wrist
-
-        if wrist.visibility < POSE_MIN_VISIBILITY:
-            if self.wrist_invisible_since is None:
-                self.wrist_invisible_since = now
-            elif now - self.wrist_invisible_since >= WRIST_SWITCH_TOLERANCE_SECONDS:
-                # 锁定的手腕持续不可见太久，允许切换到另一只(如果它现在更可见)
-                if other_wrist.visibility >= POSE_MIN_VISIBILITY:
-                    self.tracked_wrist_side = "right" if self.tracked_wrist_side == "left" else "left"
-                    wrist = right_wrist if self.tracked_wrist_side == "right" else left_wrist
-                    shoulder = right_shoulder if self.tracked_wrist_side == "right" else left_shoulder
-                    self.wrist_invisible_since = None
-                    self.wrist_x_history.clear()  # 换了手腕，之前的轨迹历史不再有意义，清空重来
-                    self.arm_length_history.clear()
-        else:
-            self.wrist_invisible_since = None
-
-        shoulders_visible = (
-            left_shoulder.visibility >= POSE_MIN_VISIBILITY
-            and right_shoulder.visibility >= POSE_MIN_VISIBILITY
-        )
-
-        if not shoulders_visible or wrist.visibility < POSE_MIN_VISIBILITY:
-            # 肩膀是归一化参照，看不见肩膀就没法算相对幅度，这一帧只清理历史不产生新样本
-            self._trim(self.wrist_x_history, now)
-            self._trim(self.arm_length_history, now)
-            raw_label = "none"
-        else:
-            shoulder_width_px = math.hypot(
-                (left_shoulder.x - right_shoulder.x) * crop_width,
-                (left_shoulder.y - right_shoulder.y) * crop_height,
-            )
-
-            wrist_x_px = wrist.x * crop_width
-            wrist_y_px = wrist.y * crop_height
-            shoulder_x_px = shoulder.x * crop_width
-            shoulder_y_px = shoulder.y * crop_height
-            arm_length = math.hypot(wrist_x_px - shoulder_x_px, wrist_y_px - shoulder_y_px)
-
-            self.wrist_x_history.append((now, wrist_x_px))
-            self.arm_length_history.append((now, arm_length))
-            self._trim(self.wrist_x_history, now)
-            self._trim(self.arm_length_history, now)
-
-            raw_label, debug_info = self._classify_raw(shoulder_width_px)
-
-        self.label_vote_history.append((now, raw_label))
-        self._trim(self.label_vote_history, now, GESTURE_LABEL_SMOOTHING_WINDOW_SECONDS)
-
-        return self._majority_label(), debug_info
+        self.current_score = raw_score
+        self.vote_history.append((now, raw_label))
+        self._trim(now)
+        self.current_gesture = self._majority_label()
+        return self.current_gesture, raw_score
 
 
 def build_vision_state(person_present, primary_user, tracker, distance_trend, distance_level,
-                        face_detected, face_emotion, eye_contact, gesture):
+                        face_detected, face_emotion, eye_contact, gesture,
+                        hand_gesture="none", hand_gesture_score=0.0):
     """
-    对应文档 B.10：把B.2-B.8散落的各路信号，收拢成统一的VisionState输出结构。
+    对应文档 B.10：把B.2-B.9散落的各路信号，收拢成统一的VisionState输出结构。
     这是线路B对外交付给线路E的最终接口，字段定义跟文档保持一致。
 
     不确定/没检测到时的字段统一用 unknown/none/False，不编造看似确定的值，
     这条原则贯穿整个线路B，这里做最后一次汇总检查。
+
+    gesture字段：B.8的挥手/伸手动态判断已移除，现在这个字段只会是"cover_camera"或
+    "none"(遮挡摄像头状态)。挥手/伸手互动信号改由hand_gesture=="open_palm"承担，
+    decision_engine.py消费的是hand_gesture这个字段，不是gesture。
     """
     primary_user_detected = primary_user is not None
 
@@ -854,6 +773,8 @@ def build_vision_state(person_present, primary_user, tracker, distance_trend, di
         "face_emotion": face_emotion if face_detected else "unknown",
         "eye_contact": eye_contact,
         "gesture": gesture,
+        "hand_gesture": hand_gesture,
+        "hand_gesture_score": hand_gesture_score,
         "distance_trend": distance_trend,
         "distance_level": distance_level,
         "confidence": confidence,
@@ -992,7 +913,7 @@ class PrimaryUserTracker:
 
 def main():
     ensure_face_landmarker_model()
-    ensure_pose_landmarker_model()
+    ensure_gesture_recognizer_model()
 
     model = YOLO(MODEL_NAME)
 
@@ -1007,16 +928,16 @@ def main():
     )
     face_landmarker = mp_vision.FaceLandmarker.create_from_options(face_landmarker_options)
 
-    pose_base_options = mp_tasks.BaseOptions(model_asset_path=POSE_LANDMARKER_MODEL_PATH)
-    pose_landmarker_options = mp_vision.PoseLandmarkerOptions(
-        base_options=pose_base_options,
+    gesture_recognizer_base_options = mp_tasks.BaseOptions(model_asset_path=GESTURE_RECOGNIZER_MODEL_PATH)
+    gesture_recognizer_options = mp_vision.GestureRecognizerOptions(
+        base_options=gesture_recognizer_base_options,
         running_mode=mp_vision.RunningMode.VIDEO,
-        num_poses=1,
-        min_pose_detection_confidence=POSE_MIN_DETECTION_CONFIDENCE,
-        min_pose_presence_confidence=POSE_MIN_PRESENCE_CONFIDENCE,
-        min_tracking_confidence=POSE_MIN_TRACKING_CONFIDENCE,
+        num_hands=1,
+        min_hand_detection_confidence=HAND_GESTURE_MIN_HAND_DETECTION_CONFIDENCE,
+        min_hand_presence_confidence=HAND_GESTURE_MIN_HAND_PRESENCE_CONFIDENCE,
+        min_tracking_confidence=HAND_GESTURE_MIN_TRACKING_CONFIDENCE,
     )
-    pose_landmarker = mp_vision.PoseLandmarker.create_from_options(pose_landmarker_options)
+    gesture_recognizer = mp_vision.GestureRecognizer.create_from_options(gesture_recognizer_options)
 
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
@@ -1026,7 +947,7 @@ def main():
     tracker = PrimaryUserTracker()
     emotion_recognizer = EmotionRecognizer()
     eye_contact_detector = EyeContactDetector()
-    gesture_detector = GestureDetector()
+    hand_gesture_recognizer = HandGestureRecognizer(gesture_recognizer)
     occlusion_detector = CameraOcclusionDetector()
     start_time = time.time()
 
@@ -1038,31 +959,45 @@ def main():
     print("正对摄像头 / 侧身 / 背对，观察第二个窗口(裁剪区域)里 face_detected 状态的变化")
     print("B.6: 做几个明显的表情(笑/皱眉/惊讶)，观察face_emotion状态变化，注意有约0.6秒推理间隔")
     print("B.7: 正对摄像头 vs 转头看别处，观察eye_contact状态变化；黄色线是当前解算出的头部朝向")
-    print("B.8: 挥手/向摄像头伸手，观察gesture状态变化；用手完全遮住摄像头，观察gesture变成cover_camera")
+    print("B.8: 用手完全遮住摄像头，观察gesture变成cover_camera")
+    print("B.9: 对摄像头比出点赞/倒竖大拇指/比耶/握拳/张开手掌/指向/爱你手势，观察hand_gesture状态变化；"
+          "张开手掌(open_palm)现在也代表挥手/伸手互动信号")
 
     try:
-        _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
-                  gesture_detector, occlusion_detector, face_landmarker, pose_landmarker, start_time)
+        # _run_loop()可能因为中途摄像头重连而返回一个跟传入时不同的cap对象(见
+        # reconnect_camera_with_retry())，这里要用返回值覆盖，确保finally里
+        # release()的是真正当前生效的句柄，不是重连前那个已经释放过的旧对象。
+        cap = _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
+                         hand_gesture_recognizer, occlusion_detector,
+                         face_landmarker, start_time)
     except KeyboardInterrupt:
         print("检测到 Ctrl+C，正在退出...")
     finally:
         cap.release()
         cv2.destroyAllWindows()
         face_landmarker.close()
-        pose_landmarker.close()
+        gesture_recognizer.close()
 
 
 def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
-              gesture_detector, occlusion_detector, face_landmarker, pose_landmarker, start_time):
+              hand_gesture_recognizer, occlusion_detector,
+              face_landmarker, start_time):
     prev_identity_version = tracker.identity_version  # 用于检测主用户身份是否发生了变化
-    last_timestamp_ms = -1  # 用于保证喂给face_landmarker/pose_landmarker的时间戳严格递增
+    last_timestamp_ms = -1  # 用于保证喂给face_landmarker的时间戳严格递增
     last_state_print_time = 0.0  # 用于控制VisionState在控制台的打印频率，避免刷屏
 
     while True:
         ret, frame = cap.read()
         if not ret:
-            print("读取画面失败")
-            break
+            # 摄像头读取失败(设备被拔出/系统休眠唤醒后驱动异常/被其他程序抢占等)，
+            # 不直接崩溃退出——关掉旧的VideoCapture句柄，自动重连，见
+            # reconnect_camera_with_retry()的说明。跟D线串口(line_d_dev.py的
+            # reconnect_serial_with_retry())是同一类修复。
+            print(f"\n[{time.strftime('%H:%M:%S')}] 摄像头读取失败(可能被拔出/"
+                  f"被其他程序占用/系统唤醒异常)，尝试重连...")
+            cap.release()
+            cap = reconnect_camera_with_retry()
+            continue
 
         frame_height, frame_width = frame.shape[:2]
         now = time.time()
@@ -1098,7 +1033,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         if tracker.identity_version != prev_identity_version:
             emotion_recognizer.reset()
             eye_contact_detector.reset()
-            gesture_detector.reset()
+            hand_gesture_recognizer.reset()
             prev_identity_version = tracker.identity_version
 
         # ---------- B.5：只有主用户存在时才跑人脸检测，省算力 ----------
@@ -1108,7 +1043,8 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         eye_contact = False
         head_pose = None
         gesture = "none"
-        gesture_debug = {}
+        hand_gesture = "none"
+        hand_gesture_score = 0.0
         if primary_user is not None:
             crop_box = crop_primary_user_region(frame, primary_user["bbox"])
             cropped_bgr, landmarks = detect_face_landmarks(
@@ -1142,21 +1078,19 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 face_emotion = emotion_recognizer.maybe_update(None, now)
                 eye_contact, head_pose = eye_contact_detector.update(None, 0, 0, now)
 
-            # ---------- B.8：挥手/伸手检测，复用B.5同一块裁剪区域 ----------
+            # ---------- B.8：遮挡摄像头状态 + B.9：静态手型识别，复用B.5同一块裁剪区域 ----------
             if is_occluded:
-                gesture = "cover_camera"  # 遮挡优先级最高，挥手/伸手判断没有意义了
+                gesture = "cover_camera"  # 遮挡优先级最高，手型判断没有意义了
+                hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
             else:
-                crop_h, crop_w = cropped_display.shape[:2]
-                pose_landmarks = detect_pose_landmarks(cropped_display, pose_landmarker, timestamp_ms)
-                if pose_landmarks is not None:
-                    draw_wrist_and_shoulder_manual(cropped_display, pose_landmarks)
-                gesture, gesture_debug = gesture_detector.update(pose_landmarks, crop_w, crop_h, now)
+                hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(
+                    cropped_display, now, timestamp_ms
+                )
         else:
             # 没有主用户时，遮挡判断依然要跑(全画面已经在上面跑过了)
             if is_occluded:
                 gesture = "cover_camera"
-            else:
-                gesture, gesture_debug = gesture_detector.update(None, 0, 0, now)
+            hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
 
         # ---------- 主画面可视化 ----------
         for person in persons:
@@ -1175,6 +1109,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         vision_state = build_vision_state(
             person_present, primary_user, tracker, distance_trend, distance_level,
             face_detected, face_emotion, eye_contact, gesture,
+            hand_gesture, hand_gesture_score,
         )
         if now - last_state_print_time >= 1:  # 按1秒节流打印，避免刷屏
             last_state_print_time = now
@@ -1193,15 +1128,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                  f"brightness={occlusion_debug['brightness']:.0f} "
                  f"blur_var={occlusion_debug['blur_variance']:.0f} "
                  f"skin_ratio={occlusion_debug['skin_ratio']:.2f}")
-        if gesture_debug:
-            line6 = (f"amplitude_ratio={gesture_debug.get('amplitude_ratio', 0):.2f} "
-                     f"(wave阈值{WAVE_MIN_AMPLITUDE_SHOULDER_RATIO})  "
-                     f"mean_crossings={gesture_debug.get('mean_crossings', 0)} "
-                     f"(wave阈值{WAVE_MIN_MEAN_CROSSINGS})  "
-                     f"arm_growth={gesture_debug.get('arm_growth', 0):.2f} "
-                     f"(reach阈值{REACH_GROWTH_THRESHOLD})")
-        else:
-            line6 = "amplitude_ratio=- mean_crossings=- arm_growth=-"
+        line6 = f"hand_gesture={hand_gesture}  score={hand_gesture_score:.2f}"
 
         # 状态文字区域先垫一块半透明黑色背景，避免镜头背景是浅色时文字看不清
         overlay = frame.copy()
@@ -1219,12 +1146,9 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         cv2.putText(frame, line5, (10, 150),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 100, 255), 2)
         cv2.putText(frame, line6, (10, 180),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (150, 255, 150), 1)
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 220, 100), 2)
 
         cv2.imshow("Line B - Main (B.2+B.3+B.4)", frame)
-
-        if cropped_display is not None and cropped_display.size > 0:
-            cv2.imshow("Line B - Primary User Crop + Landmarks + Head Pose (B.5+B.7)", cropped_display)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q") or key == 27:  # 27是ESC键，多给一个退出方式
@@ -1237,6 +1161,10 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 break
         except cv2.error:
             break
+
+    # 把最终在用的cap对象(可能中途重连过、不是main()传进来的那个了)返回给调用方，
+    # 让main()的finally块释放的是真正当前有效的句柄，而不是重连前那个已经release过的旧对象
+    return cap
 
 
 if __name__ == "__main__":

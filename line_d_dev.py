@@ -258,14 +258,33 @@ POSTURE_TILTED_MAX_DEG = 60.0    # 超过直立范围但还在这个范围内，
                                   # 实际立起来测一下确认，如果偏了，调整上面两个阈值即可
 
 # 晃动检测(shake_detected)：跟line_c_dev.py的LoudNoiseDetector同一套"基线+突变倍数+冷却"设计
+#
+# 实测反馈(务必看)：原先SHAKE_RATIO=3.0/SHAKE_ABS_MIN_DPS=80.0/SHAKE_COOLDOWN_SECONDS=1.0
+# 这套参数下，实测"疯狂摇晃"大概率被判成being_carried而不是shaking——根源不只是阈值本身高，
+# 而是被冷却期放大了：这三个参数联合划出一个"15~80 deg/s"的灰色地带(15是being_carried
+# 判定"有明显转动"的下限BEING_CARRIED_PICKUP_GYRO_THRESHOLD_DPS)——晃动本身是振荡的，
+# 瞬时幅值会在峰值和过零点之间来回摆动，加上触发一次shake之后有1秒冷却期不再重新判定，
+# 这段时间里只要幅值还落在灰色地带(能满足being_carried的15，但摸不到shake的80)，
+# MovementDetector的"拿起计时"(BEING_CARRIED_PICKUP_MIN_SECONDS=1.5秒)就会在背后
+# 不受阻碍地累积，累积够了就直接判定成being_carried——即使整个过程里shake_detected
+# 也曾经零星触发过几次。现在把三个阈值都调低，同时另外给MovementDetector加了
+# "最近一段时间内有过shake就持续压住拿起计时"的逻辑(不再只看当前这一帧)，双管齐下。
 SHAKE_WARMUP_SAMPLES = 20            # 用最初这么多个陀螺仪读数的均值初始化基线，
                                       # 原理跟LoudNoiseDetector的音频基线预热完全一样
-SHAKE_RATIO = 3.0                    # 当前陀螺仪幅值超过基线这个倍数，判定为晃动
-SHAKE_ABS_MIN_DPS = 80.0             # 同时要求绝对值也超过这个下限(deg/s)，避免静止时
-                                      # 基线本身很小，导致微小抖动也被判定成"超过基线3倍"
-SHAKE_COOLDOWN_SECONDS = 1.0         # 触发后的冷却时间，避免同一次晃动的余振被重复触发
+SHAKE_RATIO = 2.0                    # 当前陀螺仪幅值超过基线这个倍数，判定为晃动(原3.0，调低)
+SHAKE_ABS_MIN_DPS = 45.0             # 同时要求绝对值也超过这个下限(deg/s)，避免静止时
+                                      # 基线本身很小，导致微小抖动也被判定成"超过基线倍数"
+                                      # (原80.0，调低，缩小跟being_carried15deg/s之间的灰色地带)
+SHAKE_COOLDOWN_SECONDS = 0.3         # 触发后的冷却时间，避免同一次晃动的余振被重复触发
+                                      # (原1.0，调低，让持续晃动能更快重新触发，减少冷却期内
+                                      # 被灰色地带幅值悄悄攒够being_carried拿起计时的窗口)
 SHAKE_BASELINE_EMA_ALPHA = 0.05      # 基线的指数滑动平均系数，只在没有晃动时更新
 SHAKE_BASELINE_FLOOR = 5.0           # 基线不会低于这个值，避免长时间静止后基线趋近0
+
+# 晃动触发后，这么多秒内都持续压住MovementDetector的"拿起"计时(不只是触发的那一帧)，
+# 避免晃动瞬时幅值在阈值上下振荡时，处在"灰色地带"的帧被误判成拿起。
+# 占位值，跟BEING_CARRIED_PICKUP_MIN_SECONDS(1.5秒)同一数量级，需要实测校准。
+SHAKE_SUPPRESSES_PICKUP_SECONDS = 1.5
 
 # 持续移动检测(being_moved/物理上对应"正在被拿着/搬着")：分两套独立的判断依据。
 #
@@ -323,6 +342,21 @@ class ShakeDetector:
         self._baseline: Optional[float] = None
         self._warmup_samples: List[float] = []
         self._last_trigger_time: Optional[float] = None
+        # 单调递增计数器，每次真正触发(is_shake=True)就+1，绝不会因为外部轮询/读取
+        # 的时机而丢失——跟"physical_state这一帧是不是shaking"这种电平信号不同，
+        # decision_engine那边统计"2秒内多次晃动"时应该用这个计数器的差值(delta)，
+        # 而不是靠label的上升沿去反推，否则D线数据经子进程JSON文件中转后，主进程
+        # 轮询节奏跟IMU采样节奏不同步，很容易只读到连续的"shaking"快照、看不到
+        # 中间跳回idle的间隙帧，导致上升沿几乎不会被观察到、次数被少算。
+        self.trigger_count = 0
+        # 幅值是否"当前"超过阈值的连续状态(不受SHAKE_COOLDOWN_SECONDS冷却门限影响，
+        # 冷却只限制is_shake这个"触发事件"的输出频率，不代表幅值真的降下来了)。
+        # decision_engine那边做"过去2秒内shaking比例"检测时要用这个，而不是is_shake：
+        # is_shake是被冷却时间人为拉稀的脉冲信号(持续疯狂摇晃时最快也只能~3.3Hz)，
+        # 用它去算"占比"，分母(主循环轮询次数，往往几十Hz)和分子(触发次数，被限制在几Hz)
+        # 天然不在一个量级上，占比永远冲不到40%的阈值；而幅值本身在真实持续摇晃时
+        # 是连续超阈值的，用这个字段算占比才能真实反映"是不是在剧烈晃"。
+        self.intensity_active = False
 
     def update(self, gx: float, gy: float, gz: float, now: float) -> bool:
         magnitude = _magnitude(gx, gy, gz)
@@ -335,19 +369,27 @@ class ShakeDetector:
                                   SHAKE_BASELINE_FLOOR)
             self._warmup_samples = []
 
+        # 注意：is_over_threshold(幅值本身是否够大)和in_cooldown(是否处于触发冷却期)
+        # 必须分开判断——之前的bug是把两者合并成一个is_shake，导致冷却期内即使幅值依然
+        # 很大也会被当成"非shake"去更新基线EMA，基线被持续摇晃的大幅值不断拉高，
+        # 阈值(基线×SHAKE_RATIO)跟着水涨船高，最终追上摇晃幅值本身，导致持续摇晃时
+        # 越摇越难触发。现在改为：基线更新只看幅值是否低于阈值，跟冷却期是否触发无关；
+        # 冷却期只影响"这一帧要不要输出触发信号"，不影响基线。
+        is_over_threshold = magnitude > max(self._baseline * SHAKE_RATIO, SHAKE_ABS_MIN_DPS)
+        self.intensity_active = is_over_threshold
+
         in_cooldown = (
             self._last_trigger_time is not None
             and now - self._last_trigger_time < SHAKE_COOLDOWN_SECONDS
         )
 
-        is_shake = (
-            not in_cooldown
-            and magnitude > max(self._baseline * SHAKE_RATIO, SHAKE_ABS_MIN_DPS)
-        )
+        is_shake = is_over_threshold and not in_cooldown
 
         if is_shake:
             self._last_trigger_time = now
-        else:
+            self.trigger_count += 1
+
+        if not is_over_threshold:
             alpha = SHAKE_BASELINE_EMA_ALPHA
             updated_baseline = (1 - alpha) * self._baseline + alpha * magnitude
             self._baseline = max(updated_baseline, SHAKE_BASELINE_FLOOR)
@@ -361,9 +403,11 @@ class MovementDetector:
     不同的判断依据，不是简单的"低于阈值就退出"：
 
     进入："陀螺仪幅值持续超过阈值一段时间"，说明刚刚发生了拿起/搬动的动作。
-    但如果这段时间里出现了shake_detected(晃动)，会直接重置这个计时——晃动的判定
-    门槛比这里高得多，触发晃动说明是剧烈的原地动作，不是搬运物体那种平缓持续的
-    转动，不应该被当成"拿起来了"。
+    但如果最近SHAKE_SUPPRESSES_PICKUP_SECONDS秒内出现过shake_detected(晃动)，
+    会持续重置这个计时(不只是触发的那一帧)——晃动的判定门槛比这里高得多，触发晃动
+    说明是剧烈的原地动作，不是搬运物体那种平缓持续的转动，不应该被当成"拿起来了"；
+    用"最近一段时间"而不是"只看当前帧"，是因为晃动本身是振荡的，瞬时幅值会在峰值和
+    过零点之间来回摆动，只看当前帧会漏掉大量"灰色地带"帧，让拿起计时在背后偷偷攒够。
 
     退出："相邻两次姿态(roll/pitch)读数的变化幅度持续维持在很小范围内一段时间"，
     说明真的已经放稳、静止了。不能只看陀螺仪瞬时数值是否安静下来——人即使自认为
@@ -380,6 +424,7 @@ class MovementDetector:
     def __init__(self):
         self._being_carried = False
         self._pickup_since: Optional[float] = None  # 陀螺仪转动信号从什么时候开始持续满足进入条件
+        self._last_shake_time: Optional[float] = None  # 最近一次shake_detected=True的时间点
         self._last_roll: Optional[float] = None
         self._last_pitch: Optional[float] = None
         self._quiet_since: Optional[float] = None    # 相邻姿态差值从什么时候开始持续足够小
@@ -390,11 +435,24 @@ class MovementDetector:
         is_active = magnitude > BEING_CARRIED_PICKUP_GYRO_THRESHOLD_DPS
 
         # ---- 进入条件 ----
-        # shake_detected的判定门槛(基线的3倍、且绝对值超80度/秒)比这里"有没有明显
-        # 转动"(15度/秒)高得多，能触发shake_detected说明这是一次剧烈的、原地的
-        # 动作，不是搬运物体那种相对平缓持续的转动——所以只要这一刻被判定为晃动，
-        # 就直接重置"拿起来"的计时，避免原地晃一晃就被误判成"被拿走了"。
+        # shake_detected的判定门槛比这里"有没有明显转动"(15度/秒)高得多，能触发shake_detected
+        # 说明这是一次剧烈的、原地的动作，不是搬运物体那种相对平缓持续的转动——所以要压住
+        # "拿起来"的计时，避免原地晃一晃就被误判成"被拿走了"。
+        #
+        # 注意：这里不能只看"当前这一帧是不是shake_detected"——晃动本身是振荡的，瞬时幅值
+        # 会在峰值和过零点之间来回摆动，很多帧的幅值会落在"能满足15deg/s但摸不到shake触发
+        # 门槛"的灰色地带，如果只在shake_detected=True的那一帧重置计时，这些灰色地带帧会在
+        # 后台悄悄把拿起计时攒够，最终还是会被误判成being_carried。所以改成"最近
+        # SHAKE_SUPPRESSES_PICKUP_SECONDS秒内只要出现过shake_detected，就持续压住计时"，
+        # 而不是只压住触发的那一帧。
         if shake_detected:
+            self._last_shake_time = now
+        recently_shaking = (
+            self._last_shake_time is not None
+            and now - self._last_shake_time < SHAKE_SUPPRESSES_PICKUP_SECONDS
+        )
+
+        if recently_shaking:
             self._pickup_since = None
         elif is_active:
             if self._pickup_since is None:
@@ -535,6 +593,12 @@ class PhysicalStateTracker:
             "body_posture": posture,
             "fall_detected": fall_detected,
             "physical_state": physical_state,
+            # 单调递增，记录真实触发次数(供需要精确计次的场景用，目前decision_engine没有再用它
+            # 做比例判断，原因见ShakeDetector.trigger_count/intensity_active的说明)
+            "shake_trigger_count": self._shake_detector.trigger_count,
+            # 幅值是否"当前"超过晃动阈值的连续状态(不受冷却门限影响)，供decision_engine统计
+            # "过去2秒内shaking比例"用，见ShakeDetector.intensity_active说明
+            "shake_intensity_active": self._shake_detector.intensity_active,
         }
 
 
@@ -683,11 +747,40 @@ def open_serial_connection(port: Optional[str] = None):
     return conn
 
 
+def reconnect_serial_with_retry(port: Optional[str] = None):
+    """
+    串口意外断开(USB线松动/设备被拔出/供电异常/被其他程序抢占端口等)后，不断尝试
+    重新连接，而不是让调用方直接崩溃退出——实测中"摇一摇"这类测试很容易把USB线
+    晃松，一次瞬时断连不该导致整个D线进程/脚本挂掉、需要人工重新启动。
+
+    重试间隔指数退避(1s -> 2s -> 4s -> ... 封顶10s)，避免设备真的永久拔出时
+    还在疯狂重试刷屏；重新连上后会打印一条明确提示。
+
+    port为None时每次重试都会重新走一遍auto_detect_port()自动检测——如果设备是
+    拔出后重新插回，系统分配的端口号有可能变化，不能死认着断连前那个端口号硬等。
+    这个函数不会返回失败(只会不断重试)，只在收到KeyboardInterrupt时才会往外抛，
+    交给调用方处理退出。
+    """
+    wait_seconds = 1.0
+    while True:
+        time.sleep(wait_seconds)
+        try:
+            conn = open_serial_connection(port)
+            print(f"[{time.strftime('%H:%M:%S')}] 串口重连成功。\n")
+            return conn
+        except Exception as exc:
+            print(f"[{time.strftime('%H:%M:%S')}] 串口重连失败({exc})，"
+                  f"{wait_seconds:.0f}秒后重试...")
+            wait_seconds = min(wait_seconds * 2, 10.0)
+
+
 # ===========================================================================
 # 第三部分：主循环——自动连接串口，实时识别，打印事件
 # ===========================================================================
 
 def run_live(port: Optional[str] = None):
+    import serial
+
     conn = open_serial_connection(port)
     touch_recognizer = TouchPatternRecognizer()
     physical_tracker = PhysicalStateTracker()
@@ -697,7 +790,20 @@ def run_live(port: Optional[str] = None):
 
     try:
         while True:
-            raw_line = conn.readline()
+            try:
+                raw_line = conn.readline()
+            except (serial.serialutil.SerialException, OSError) as exc:
+                # 串口意外断开(USB线松动/设备拔出/被其他程序抢占等)，不直接崩溃退出，
+                # 关掉旧连接后自动重连，见reconnect_serial_with_retry()的说明。
+                print(f"\n[{time.strftime('%H:%M:%S')}] 串口读取出错(设备可能被拔出/"
+                      f"线松了/被其他程序占用): {exc}")
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = reconnect_serial_with_retry(port)
+                continue
+
             if not raw_line:
                 # readline超时（1秒内没有新数据），正常情况，继续等
                 continue
