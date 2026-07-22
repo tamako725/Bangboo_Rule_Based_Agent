@@ -232,6 +232,203 @@ try:
 
     print()
     print("=" * 60)
+    print("测试13(B.12)：apply_friendliness_event() —— 未知事件key被忽略，已知key"
+      "按'刺激-饱和'模型朝ceiling收敛(有diminishing returns，不会无限拉分)")
+    print("=" * 60)
+    lib8 = UserLibrary(enabled=True,
+                        index_path=os.path.join(tmp_dir, "index8.json"),
+                        photos_dir=os.path.join(tmp_dir, "photos8"))
+    uid8 = lib8.enroll(make_embedding(8), None, now=1.0)
+    assert lib8.users[uid8]["friendliness_score"] == user_library.FRIENDLINESS_BASELINE, (
+        "测试13失败：新注册用户友好度应该从中立基准值开始"
+    )
+
+    lib8.apply_friendliness_event(uid8, "not_a_real_event_key")
+    assert lib8.users[uid8]["friendliness_score"] == user_library.FRIENDLINESS_BASELINE, (
+        "测试13失败：不认识的事件key不应该改变友好度分数"
+    )
+
+    ceiling = user_library.FRIENDLINESS_EVENT_CEILINGS["gesture:thumbs_up"]
+    for _ in range(200):  # 反复触发很多次，验证确实收敛到ceiling附近而不是无限增长
+        lib8.apply_friendliness_event(uid8, "gesture:thumbs_up")
+    expected_score = user_library.FRIENDLINESS_BASELINE + ceiling
+    assert abs(lib8.users[uid8]["friendliness_score"] - expected_score) < 1e-3, (
+        f"测试13失败：反复触发同一事件应该收敛到baseline+ceiling={expected_score:.4f}附近，"
+        f"实际={lib8.users[uid8]['friendliness_score']:.4f}(说明ceiling封顶没生效)"
+    )
+    print(f"测试13通过：未知key被忽略；反复刷gesture:thumbs_up收敛到"
+          f"{lib8.users[uid8]['friendliness_score']:.4f}(baseline+ceiling={expected_score:.4f})，"
+          f"没有无限增长")
+
+    print()
+    print("=" * 60)
+    print("测试14(B.12)：friendliness_score最终会被clamp在[FRIENDLINESS_MIN, "
+      "FRIENDLINESS_MAX]范围内，即使多种负面事件同时叠加触底")
+    print("=" * 60)
+    uid8b = lib8.enroll(make_embedding(80), None, now=2.0)
+    negative_keys = [k for k, v in user_library.FRIENDLINESS_EVENT_CEILINGS.items() if v < 0]
+    assert negative_keys, "前置条件：应该至少有一个负面事件key，不然这个测试没有意义"
+    for _ in range(200):
+        for key in negative_keys:
+            lib8.apply_friendliness_event(uid8b, key)
+    assert lib8.users[uid8b]["friendliness_score"] >= user_library.FRIENDLINESS_MIN, (
+        "测试14失败：友好度分数不应该低于FRIENDLINESS_MIN"
+    )
+    assert lib8.users[uid8b]["friendliness_score"] <= user_library.FRIENDLINESS_MAX, (
+        "测试14失败：友好度分数不应该超过FRIENDLINESS_MAX"
+    )
+    print(f"测试14通过：多种负面事件叠加后分数={lib8.users[uid8b]['friendliness_score']:.4f}，"
+          f"正确被clamp在[{user_library.FRIENDLINESS_MIN}, {user_library.FRIENDLINESS_MAX}]内")
+
+    print()
+    print("=" * 60)
+    print("测试15(B.12)：库禁用时apply_friendliness_event()/accumulate_interaction_time()"
+      "应该完全短路，不产生任何改动")
+    print("=" * 60)
+    lib_disabled2 = UserLibrary(enabled=False, index_path=os.path.join(tmp_dir, "index_d2.json"),
+                                 photos_dir=os.path.join(tmp_dir, "photos_d2"))
+    lib_disabled2.apply_friendliness_event("some_uid", "gesture:thumbs_up")  # 不应该报错，也不应该有任何效果
+    lib_disabled2.accumulate_interaction_time("some_uid", 100.0)
+    assert lib_disabled2.users == {}, "测试15失败：禁用状态下不应该产生任何用户数据"
+    print("测试15通过：库禁用时两个方法都正确短路，没有报错也没有副作用")
+
+    print()
+    print("=" * 60)
+    print("测试16(B.12)：accumulate_interaction_time() —— dt<=0被忽略，正常dt正确累加"
+      "且能持久化/重新加载")
+    print("=" * 60)
+    lib9 = UserLibrary(enabled=True,
+                        index_path=os.path.join(tmp_dir, "index9.json"),
+                        photos_dir=os.path.join(tmp_dir, "photos9"))
+    uid9 = lib9.enroll(make_embedding(9), None, now=1.0)
+    assert lib9.users[uid9]["cumulative_interaction_seconds"] == 0.0, (
+        "测试16失败：新用户累计互动时长应该从0开始"
+    )
+    lib9.accumulate_interaction_time(uid9, 0.0)   # dt=0
+    lib9.accumulate_interaction_time(uid9, -5.0)  # dt<0
+    assert lib9.users[uid9]["cumulative_interaction_seconds"] == 0.0, (
+        "测试16失败：dt<=0应该被忽略，不应该影响累计时长"
+    )
+    lib9.accumulate_interaction_time(uid9, 120.0)
+    lib9.accumulate_interaction_time(uid9, 90.0)
+    assert lib9.users[uid9]["cumulative_interaction_seconds"] == 210.0, (
+        f"测试16失败：应该累加成210.0，实际{lib9.users[uid9]['cumulative_interaction_seconds']}"
+    )
+    lib9_reloaded = UserLibrary(enabled=True, index_path=os.path.join(tmp_dir, "index9.json"),
+                                 photos_dir=os.path.join(tmp_dir, "photos9"))
+    assert lib9_reloaded.users[uid9]["cumulative_interaction_seconds"] == 210.0, (
+        "测试16失败：累计互动时长应该能持久化并重新加载"
+    )
+    print("测试16通过：dt<=0正确忽略，正常dt正确累加并能持久化")
+
+    print()
+    print("=" * 60)
+    print("测试17(B.12)：familiarity_coefficient() —— 按累计互动秒数分档，边界值行为正确")
+    print("=" * 60)
+    assert user_library.familiarity_coefficient_from_seconds(0.0) == user_library.FAMILIARITY_BASE, (
+        "测试17失败：0秒应该是基准熟悉度1.0"
+    )
+    assert user_library.familiarity_coefficient_from_seconds(299.9) == user_library.FAMILIARITY_BASE, (
+        "测试17失败：不满5分钟应该还是基准熟悉度1.0"
+    )
+    assert user_library.familiarity_coefficient_from_seconds(300.0) == 1.1, (
+        "测试17失败：恰好5分钟应该达到1.1"
+    )
+    assert user_library.familiarity_coefficient_from_seconds(900.0) == 1.2, "测试17失败：恰好15分钟应该达到1.2"
+    assert user_library.familiarity_coefficient_from_seconds(3600.0) == 1.3, "测试17失败：恰好60分钟应该达到1.3"
+    assert user_library.familiarity_coefficient_from_seconds(86400.0) == 1.4, "测试17失败：恰好24小时应该达到1.4"
+    assert user_library.familiarity_coefficient_from_seconds(518400.0) == 1.5, "测试17失败：恰好144小时应该达到1.5"
+    assert user_library.familiarity_coefficient_from_seconds(999999.0) == 1.5, (
+        "测试17失败：超过144小时不应该继续增长，应该封顶在1.5"
+    )
+
+    lib10 = UserLibrary(enabled=True,
+                         index_path=os.path.join(tmp_dir, "index10.json"),
+                         photos_dir=os.path.join(tmp_dir, "photos10"))
+    uid10 = lib10.enroll(make_embedding(10), None, now=1.0)
+    assert lib10.familiarity_coefficient(uid10) == user_library.FAMILIARITY_BASE, (
+        "测试17失败：刚注册的新用户熟悉度系数应该是基准值1.0"
+    )
+    lib10.accumulate_interaction_time(uid10, 1000.0)  # > 900(15分钟)
+    assert lib10.familiarity_coefficient(uid10) == 1.2, "测试17失败：累计1000秒后应该是1.2"
+    assert lib10.familiarity_coefficient("not_a_real_uid") == user_library.FAMILIARITY_BASE, (
+        "测试17失败：不存在的用户应该返回基准熟悉度，而不是报错"
+    )
+    print("测试17通过：熟悉度系数各档位边界值正确，未知用户安全返回基准值")
+
+    print()
+    print("=" * 60)
+    print("测试18(B.12)：懒迁移 —— 旧版index.json没有friendliness相关字段时，"
+      "加载后自动补上中立默认值")
+    print("=" * 60)
+    legacy_index_path2 = os.path.join(tmp_dir, "legacy_index2.json")
+    legacy_photos_dir2 = os.path.join(tmp_dir, "legacy_photos2")
+    os.makedirs(legacy_photos_dir2, exist_ok=True)
+    legacy_payload2 = {
+        "users": {
+            "user_old_c": {
+                "embeddings": [make_embedding(3)], "created_at": 5.0,
+                "last_interaction_at": 5.0, "photo_path": None, "slot": 1,
+                # 故意不带friendliness_score/friendliness_categories/
+                # cumulative_interaction_seconds这几个B.12新字段
+            },
+        }
+    }
+    with open(legacy_index_path2, "w") as f:
+        json.dump(legacy_payload2, f)
+
+    lib11 = UserLibrary(enabled=True, index_path=legacy_index_path2, photos_dir=legacy_photos_dir2)
+    assert lib11.users["user_old_c"]["friendliness_score"] == user_library.FRIENDLINESS_BASELINE, (
+        "测试18失败：缺字段的旧用户加载后应该补上中立基准分"
+    )
+    assert lib11.users["user_old_c"]["cumulative_interaction_seconds"] == 0.0, (
+        "测试18失败：缺字段的旧用户加载后累计互动时长应该补0"
+    )
+    assert lib11.familiarity_coefficient("user_old_c") == user_library.FAMILIARITY_BASE, (
+        "测试18失败：迁移后的旧用户熟悉度系数应该是基准值"
+    )
+    print("测试18通过：旧版index.json加载时正确补上了B.12的默认字段")
+
+    print()
+    print("=" * 60)
+    print("测试19(B.12)：friendliness_tier_name() —— 分数落在正确的档位名称区间"
+      "(边界值属于更高的那一档)")
+    print("=" * 60)
+    assert user_library.friendliness_tier_name(1.0) == "警戒信号", "测试19失败：1.0应该是警戒信号"
+    assert user_library.friendliness_tier_name(1.99) == "警戒信号", "测试19失败：1.99应该还是警戒信号"
+    assert user_library.friendliness_tier_name(2.0) == "微弱信号", "测试19失败：恰好2.0应该跳到微弱信号"
+    assert user_library.friendliness_tier_name(2.99) == "微弱信号", "测试19失败：2.99应该还是微弱信号"
+    assert user_library.friendliness_tier_name(3.0) == "清晰信号", "测试19失败：恰好3.0应该跳到清晰信号"
+    assert user_library.friendliness_tier_name(3.99) == "清晰信号", "测试19失败：3.99应该还是清晰信号"
+    assert user_library.friendliness_tier_name(4.0) == "共鸣频道", "测试19失败：恰好4.0应该跳到共鸣频道"
+    assert user_library.friendliness_tier_name(5.0) == "共鸣频道", "测试19失败：5.0(满分)应该还是共鸣频道"
+    print("测试19通过：4个友好度档位的边界(1.0/2.0/3.0/4.0/5.0)全部正确")
+
+    print()
+    print("=" * 60)
+    print("测试20(B.12)：familiarity_tier_name() —— 6个离散熟悉度系数取值都能查到"
+      "对应的档位名称，且能容忍浮点误差")
+    print("=" * 60)
+    expected_familiarity_names = {
+        1.0: "访客权限", 1.1: "临时授权", 1.2: "常驻权限",
+        1.3: "信任节点", 1.4: "核心节点", 1.5: "最高权限",
+    }
+    for coeff, expected_name in expected_familiarity_names.items():
+        assert user_library.familiarity_tier_name(coeff) == expected_name, (
+            f"测试20失败：熟悉度系数{coeff}应该对应'{expected_name}'，"
+            f"实际='{user_library.familiarity_tier_name(coeff)}'"
+        )
+    # 浮点误差容忍：比如0.1+0.1+0.1这类运算可能得到1.2999999999999998而不是精确的1.3
+    assert user_library.familiarity_tier_name(1.2999999999999998) == "信任节点", (
+        "测试20失败：familiarity_tier_name()应该能容忍浮点误差，四舍五入后正确匹配"
+    )
+    assert user_library.familiarity_tier_name(9.9) == "未知", (
+        "测试20失败：不在6个已知取值里的系数应该安全返回'未知'，而不是报错/返回None"
+    )
+    print("测试20通过：6个熟悉度档位名称全部正确，且能容忍浮点误差、未知值安全兜底")
+
+    print()
+    print("=" * 60)
     print("全部user_library测试通过")
     print("=" * 60)
 finally:

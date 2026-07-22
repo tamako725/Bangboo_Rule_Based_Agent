@@ -38,6 +38,18 @@ def format_timestamp(ts):
         return f"(无法解析: {ts})"
 
 
+def format_duration(seconds):
+    """把累计互动秒数格式化成人类可读的字符串，比如'3小时25分钟'。"""
+    seconds = max(0.0, seconds)
+    total_minutes = int(seconds // 60)
+    hours, minutes = divmod(total_minutes, 60)
+    if hours > 0:
+        return f"{hours}小时{minutes}分钟"
+    if minutes > 0:
+        return f"{minutes}分钟"
+    return f"{int(seconds)}秒"
+
+
 def resolve_user_id(lib, target):
     """
     target可以是"known01"这种展示标签，也可以是原始user_id(比如"user_cf282baa")。
@@ -77,8 +89,16 @@ def list_users(lib):
         last_interaction = format_timestamp(record.get("last_interaction_at"))
         num_embeddings = len(record.get("embeddings", []))
         photo_path = record.get("photo_path") or "(无照片)"
+        friendliness = record.get("friendliness_score", user_library.FRIENDLINESS_BASELINE)
+        friendliness_tier = user_library.friendliness_tier_name(friendliness)
+        familiarity = lib.familiarity_coefficient(user_id)
+        familiarity_tier = user_library.familiarity_tier_name(familiarity)
+        cumulative_seconds = record.get("cumulative_interaction_seconds", 0.0)
         print(f"  {label:<10} user_id={user_id}  创建于{created}  "
               f"最后互动于{last_interaction}  样本数={num_embeddings}  照片={photo_path}")
+        print(f"             友好度={friendliness:.2f}[{friendliness_tier}](1-5，3为中立)  "
+              f"熟悉度系数={familiarity:.2f}[{familiarity_tier}](1.0-1.5)  "
+              f"累计互动时长={format_duration(cumulative_seconds)}")
 
 
 def remove_user(lib, target, skip_confirm):

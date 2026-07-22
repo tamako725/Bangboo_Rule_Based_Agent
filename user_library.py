@@ -113,6 +113,152 @@ USER_LIBRARY_DIR = "user_library"
 USER_LIBRARY_INDEX_PATH = os.path.join(USER_LIBRARY_DIR, "index.json")
 USER_LIBRARY_PHOTOS_DIR = os.path.join(USER_LIBRARY_DIR, "photos")
 
+# ---------- B.12 配置区(友好度打分/熟悉度系数，可选功能) ----------
+# 复用decision_engine.py事件层已经识别出的边沿触发事件(RuleBasedDecisionEngine.
+# update()返回值里的fired_stimuli字段)，给每个已注册用户维护一个长期的"友好度印象"。
+# 跟EUI(机器人自己的短期情绪状态，不跟任何具体身份绑定、会自动回落到基线)是两套
+# 完全独立的机制——友好度只应该因为新的互动事件而改变，不会随时间自动衰减。
+#
+# 2026-07设计确认(讨论过、明确排除的做法，避免以后又绕回来问一遍)：
+#   - 熟悉度系数只是一个独立展示的数字，不参与友好度分数的计算，两者互不相乘。
+#   - 表情只把angry/disgust计入负面——sad更可能是用户自己心情不好、跟机器人无关；
+#     fear更可能是机器人的动作/声音吓到了用户，是机器人的问题，不该扣用户好感度。
+#   - 不做任何自动衰减，纯累积历史印象。如果以后想要"很久不互动，印象会变淡"，
+#     可以在familiarity_coefficient()同一层加一个基于last_interaction_at的慢速
+#     半衰期，当前版本刻意不做，先看看纯累积模式实际用起来什么感觉。
+FRIENDLINESS_ENABLED = True  # 总开关，跟FACE_ID_ENABLED同样的风格：设False即可完全禁用
+
+FRIENDLINESS_BASELINE = 3.0  # 中立基准分：没有任何互动记录的默认值
+FRIENDLINESS_MIN = 1.0
+FRIENDLINESS_MAX = 5.0
+
+FRIENDLINESS_STEP_RATIO = 0.35  # 同一事件类型反复触发时，每次让"累计偏离量"朝
+                                  # ceiling迈出这个比例(公式跟decision_engine.py的
+                                  # _fire_stimulus()完全一样：state += (ceiling -
+                                  # state) * ratio)。比EUI的EVENT_STIMULUS_STEP_
+                                  # RATIO(0.6)更保守，友好度是要建立较长期的关系
+                                  # 印象，不应该被前几次互动就快速定型。
+
+# 事件key -> 对"友好度偏离量"(围绕FRIENDLINESS_BASELINE=3.0)的贡献上限(有正有负)。
+# key的命名跟decision_engine.py的STIMULUS_CEILINGS用的是同一套(gesture:*/intent:*/
+# touch/physical_edge:*/emotion:face:*)，直接查RuleBasedDecisionEngine.update()
+# 返回的fired_stimuli列表，不重新实现一遍事件检测。不在这个表里的key(比如
+# loud_noise/keyword/emotion:speech:*)一律不影响友好度。
+#
+# 每个用户的friendliness_categories会按这个表各自独立收敛到自己的ceiling(累计
+# 偏离量的绝对值封顶)，多种不同类型的正负行为会自然叠加求和，但同一种行为反复刷
+# 不会无限拉分——这跟decision_engine.py事件层的"刺激-饱和"是同一套数学，唯一的
+# 区别是这里不衰减(见上面"设计确认")。
+# 2026-07更新(第一版)：数值按用户指定的新档位调整，幅度整体比原始占位版本大不少——
+# 尤其intent:teasing(-0.90)和shaking_intense(-1.0)，单独一类反复触发就足以把分数从
+# 中立3.0推到接近或跌破FRIENDLINESS_MIN(1.0)，不再是"需要多种负面行为叠加才会
+# 触底"，是用户明确要的效果，不是疏忽。
+# 2026-07更新(第二版)：负面数值继续加大——gesture:thumbs_down(-0.50->-1.0)、
+# intent:teasing(-0.90->-1.50)、shaking_intense(-1.0->-1.50)、
+# emotion:face:angry(-0.50->-0.80)，physical_edge:shaking(-0.15)/
+# emotion:face:disgust(-0.50)维持不变。intent:teasing/shaking_intense这两个
+# 现在单独一类反复触发的ceiling幅度已经超过FRIENDLINESS_BASELINE(3.0)到
+# FRIENDLINESS_MIN(1.0)的整个区间(2.0)，意味着光靠这一类事件反复触发就能把
+# 分数摁到封顶下限——最终分数仍然会被_clamp_friendliness()截断在
+# [FRIENDLINESS_MIN, FRIENDLINESS_MAX]=[1.0, 5.0]区间内，不会越界，见
+# apply_friendliness_event()。
+FRIENDLINESS_EVENT_CEILINGS = {
+    # ---- 正面：往5靠近 ----
+    "gesture:thumbs_up": 0.30,
+    "gesture:victory": 0.30,
+    "gesture:love_you": 0.50,             # 比心，强烈友好
+    "gesture:open_palm": 0.20,            # 张开手掌，偏弱的打招呼/参与信号
+    "intent:greeting": 0.15,              # 打招呼，偏弱的寒暄
+    "intent:praise": 0.50,                # 夸奖，强正面
+    "intent:touch_affection": 0.40,       # 言语表达的亲昵("摸摸头"这类)
+    "touch": 0.30,                        # D.2真实触摸(pat/tap/hold)
+    "physical_edge:being_carried": 0.40,  # 把机器人抱起来
+
+    # ---- 负面：往1靠近 ----
+    "gesture:thumbs_down": -1.00,
+    "intent:teasing": -1.50,
+    "physical_edge:shaking": -0.15,  # 单次晃动边沿(刚开始晃的那一下)
+    "shaking_intense": -1.50,        # 持续剧烈晃动(比例检测持续成立期间每帧触发一次)，
+                                       # 权重给最重，呼应"持续shaking"这个说法
+    "emotion:face:angry": -0.80,
+    "emotion:face:disgust": -0.50,
+}
+
+# 熟悉度系数：纯粹是"累计互动时长"的阶梯函数(不做平滑插值，按你的原话"达到X分钟到
+# 达Y分"理解成离散档位)，只用于展示，不参与友好度分数的计算。累计互动时长只在
+# decision_engine判定为M2(真实互动)时才累加，跟user_lib.touch()是同一个"算不算
+# 互动"的口径，不是随便检测到人脸就计时。
+FAMILIARITY_BASE = 1.0
+FAMILIARITY_THRESHOLDS = [
+    # (累计互动秒数下限, 熟悉度系数)，按秒数从大到小排列，第一个满足条件的生效
+    (144 * 3600.0, 1.5),   # 144小时
+    (24 * 3600.0, 1.4),    # 24小时
+    (60 * 60.0, 1.3),      # 60分钟
+    (15 * 60.0, 1.2),      # 15分钟
+    (5 * 60.0, 1.1),       # 5分钟
+]
+
+
+def _clamp_friendliness(value):
+    return max(FRIENDLINESS_MIN, min(FRIENDLINESS_MAX, value))
+
+
+def familiarity_coefficient_from_seconds(cumulative_seconds):
+    """
+    纯函数版本：给定累计互动秒数，返回对应的熟悉度系数。拆成纯函数方便单测，
+    UserLibrary.familiarity_coefficient()只是加了"从库里查这个用户的累计时长"
+    这一层。
+    """
+    for threshold_seconds, coefficient in FAMILIARITY_THRESHOLDS:
+        if cumulative_seconds >= threshold_seconds:
+            return coefficient
+    return FAMILIARITY_BASE
+
+
+# ---------- 分档命名(展示用，不参与任何计算) ----------
+# 2026-07新增：友好度/熟悉度分数原样看是抽象数字，用户要求给每一档起一个"绝区零
+# (ZZZ)风格"的名字，跟数字一起展示。老实交代一下调研结论：搜索了几轮
+# ZZZ游戏内"信赖度"系统的实际命名，没找到一份可核实的官方分档名称列表(该系统更像是
+# 数值等级+剧情解锁的形式，不是一套丰富的自定义称号体系)，所以这里不是照抄官方
+# 原文，而是按ZZZ整体的"绳网/信号/权限"赛博朋克黑客美学原创拟的一套名字——
+# 友好度用"信号强度"打比方(数值越高信号越清晰强烈)，熟悉度用"访问权限等级"打
+# 比方(互动越久权限越高)，跟游戏世界观的用词习惯(绳网、频道、权限、节点)风格一致。
+# 如果之后想换成别的命名方案，只需要改下面这两张表，不影响任何计算逻辑。
+FRIENDLINESS_TIER_NAMES = [
+    # (该档位的分数下限(含), 名称)，按下限从高到低排列，取第一个满足score>=下限的档位
+    (4.0, "共鸣频道"),   # [4.0, 5.0]
+    (3.0, "清晰信号"),   # [3.0, 4.0)
+    (2.0, "微弱信号"),   # [2.0, 3.0)
+    (1.0, "警戒信号"),   # [1.0, 2.0)
+]
+
+FAMILIARITY_TIER_NAMES = {
+    # 熟悉度系数只有FAMILIARITY_THRESHOLDS/FAMILIARITY_BASE定义出的这6个离散取值，
+    # 不是连续区间，所以直接用字典精确匹配(取值前先round(x, 1)规避浮点误差)。
+    1.0: "访客权限",
+    1.1: "临时授权",
+    1.2: "常驻权限",
+    1.3: "信任节点",
+    1.4: "核心节点",
+    1.5: "最高权限",
+}
+
+
+def friendliness_tier_name(score):
+    """给定友好度分数(1.0~5.0)，返回对应的展示名称。分数超出正常范围时(理论上
+    不会，因为写入前都经过_clamp_friendliness())，落在最近的一档，不报错。"""
+    for lower_bound, name in FRIENDLINESS_TIER_NAMES:
+        if score >= lower_bound:
+            return name
+    return FRIENDLINESS_TIER_NAMES[-1][1]
+
+
+def familiarity_tier_name(coefficient):
+    """给定熟悉度系数，返回对应的展示名称。round(1)是为了防止浮点误差
+    (比如1.1000000002)导致字典查不中；查不到时(理论上不会发生)兜底返回"未知"，
+    不抛异常打断调用方的显示逻辑。"""
+    return FAMILIARITY_TIER_NAMES.get(round(coefficient, 1), "未知")
+
 
 def _cosine_distance(a, b):
     a = np.asarray(a, dtype=np.float64)
@@ -154,6 +300,7 @@ class UserLibrary:
             print(f"[UserLibrary] 索引文件损坏/读取失败，视为空库启动: {self._index_path}")
             self.users = {}
         self._ensure_slots_assigned()
+        self._ensure_friendliness_fields()
 
     def _save(self):
         if not self.enabled:
@@ -237,6 +384,11 @@ class UserLibrary:
             "last_interaction_at": now,
             "photo_path": photo_path,
             "slot": self._allocate_slot(),  # 供display_label()显示known01~known20用
+            # B.12友好度/熟悉度字段，新注册用户直接给默认值，不用等_ensure_
+            # friendliness_fields()这个兼容旧数据的迁移路径。
+            "friendliness_score": FRIENDLINESS_BASELINE,
+            "friendliness_categories": {},
+            "cumulative_interaction_seconds": 0.0,
         }
         self._save()
         label = self.display_label(user_id)
@@ -273,6 +425,21 @@ class UserLibrary:
         for uid in missing_ids:
             self.users[uid]["slot"] = self._allocate_slot()
         self._save()
+
+    def _ensure_friendliness_fields(self):
+        """
+        兼容"B.12上线之前就已存在的index.json"(没有friendliness_score等字段)：
+        缺字段的用户补上默认值(中立3.0分、空的分类状态、0累计互动时长)，立刻持久化。
+        """
+        changed = False
+        for record in self.users.values():
+            if "friendliness_score" not in record:
+                record["friendliness_score"] = FRIENDLINESS_BASELINE
+                record["friendliness_categories"] = {}
+                record["cumulative_interaction_seconds"] = 0.0
+                changed = True
+        if changed:
+            self._save()
 
     def display_label(self, user_id):
         """
@@ -318,6 +485,64 @@ class UserLibrary:
 
     def size(self):
         return len(self.users)
+
+    # ---------- B.12 友好度打分/熟悉度系数 ----------
+    def apply_friendliness_event(self, user_id, event_key):
+        """
+        对应文档 B.12：某个已识别用户触发了一次友好度相关事件——event_key跟
+        decision_engine.py事件层用的是同一套命名(gesture:thumbs_up/intent:praise/
+        touch/physical_edge:being_carried/shaking_intense/emotion:face:angry等)，
+        直接从RuleBasedDecisionEngine.update()返回值的fired_stimuli列表里取，
+        调用方不需要自己判断"这算不算一次友好度事件"。
+
+        按"刺激-饱和"模型更新(公式跟decision_engine._fire_stimulus()一样：
+        state += (ceiling - state) * FRIENDLINESS_STEP_RATIO)，但故意不做衰减——
+        这是长期印象，只应该被新事件覆盖，不会随时间自动回落，见模块顶部的设计
+        说明。event_key不在FRIENDLINESS_EVENT_CEILINGS表里(比如loud_noise/
+        keyword/emotion:speech:*这类跟"用户对机器人友不友好"无关的事件)/库未
+        启用/user_id不在库里时直接忽略，不报错。
+        """
+        if not self.enabled or not FRIENDLINESS_ENABLED or user_id not in self.users:
+            return
+        ceiling = FRIENDLINESS_EVENT_CEILINGS.get(event_key)
+        if ceiling is None:
+            return
+
+        record = self.users[user_id]
+        categories = record.setdefault("friendliness_categories", {})
+        current = categories.get(event_key, 0.0)
+        current += (ceiling - current) * FRIENDLINESS_STEP_RATIO
+        categories[event_key] = current
+
+        raw_deviation = sum(categories.values())
+        record["friendliness_score"] = _clamp_friendliness(FRIENDLINESS_BASELINE + raw_deviation)
+        self._save()
+
+    def accumulate_interaction_time(self, user_id, dt):
+        """
+        对应文档 B.12：累加"熟悉度系数"用的互动时长。只应该在decision_engine判定
+        为M2(真实互动)时调用，dt是这一帧距上一帧的真实经过秒数——跟
+        UserLibrary.touch()是同一个"算不算互动"的口径，不是随便检测到人脸就计时。
+        dt<=0(比如刚启动/时间戳异常)时忽略，不产生负数或无意义的0贡献写盘。
+        """
+        if not self.enabled or not FRIENDLINESS_ENABLED or user_id not in self.users or dt <= 0:
+            return
+        record = self.users[user_id]
+        record["cumulative_interaction_seconds"] = record.get("cumulative_interaction_seconds", 0.0) + dt
+        self._save()
+
+    def familiarity_coefficient(self, user_id):
+        """
+        对应文档 B.12：返回这个用户当前的熟悉度系数(1.0~1.5)，纯粹是累计互动时长
+        的阶梯函数(见familiarity_coefficient_from_seconds())，只用于展示，不参与
+        friendliness_score的计算。不持久化，每次现算——持久化的只有累计时长本身，
+        系数是它的派生值，两者不应该有两份独立的、可能不一致的状态。
+        user_id不在库里/库未启用时返回FAMILIARITY_BASE(1.0)。
+        """
+        if not self.enabled or user_id not in self.users:
+            return FAMILIARITY_BASE
+        cumulative = self.users[user_id].get("cumulative_interaction_seconds", 0.0)
+        return familiarity_coefficient_from_seconds(cumulative)
 
 
 class EnrollmentTracker:

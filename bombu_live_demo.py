@@ -346,6 +346,15 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
     # 的详细说明。
     candidate_scout_last_time = 0.0
     candidate_scout_cache = []
+    # 2026-07新增：B.12友好度/熟悉度打分用。prev_friendliness_time是"上一次连续
+    # 被追踪为primary_user+同一个已识别用户"这条链路上一次tick的时间戳，
+    # prev_friendliness_user_id记录当时是谁——只有这一帧和上一帧是同一个用户且
+    # 链路没断过，才把这中间的真实经过时间算进这个用户的累计互动时长；用户换了/
+    # 追丢了，链路重新起算，不会把断档的时间/别人的时间误记到这个人头上。
+    # 2026-07修复：这个链路原本用"decision['M']=='M2'"判断链路是否连续，实测
+    # 发现这个条件几乎不会成立，见下面友好度事件应用那段的详细说明。
+    prev_friendliness_time = None
+    prev_friendliness_user_id = None
 
     while True:
         ret, frame = cap.read()
@@ -540,9 +549,22 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         # 对比)，不需要这里额外计算事件，见decision_engine.py。
         events = dict(audio_events)  # loud_noise/keyword_just_detected/command_stop_just_detected/environmental_play_just_detected
 
+        # B.13(可选)：把当前已识别用户的好感度分数喂给决策引擎，用来调制事件层
+        # 刺激的响应幅度/回落速度(见decision_engine.py模块顶部"B.13(可选)"小节)。
+        # 这里在B.11身份识别(face_identifier.maybe_update()，本帧更早已经跑过，
+        # 见上面的人脸关键点处理段)之后、decision_engine.update()之前取值，取的
+        # 是"这一帧已知的识别结果"。没有已识别用户/用户库未启用时传None，
+        # decision_engine按中立(3.0分等效)处理，行为不受影响。
+        recognized_friendliness_score = None
+        if face_identifier.recognized_user_id is not None:
+            recognized_friendliness_score = user_lib.users.get(
+                face_identifier.recognized_user_id, {}
+            ).get("friendliness_score", user_library.FRIENDLINESS_BASELINE)
+
         decision = decision_engine.update(vision_state, audio_state, touch_state=touch_state,
                                            safety_state=safety_state, physical_state=physical_state,
-                                           events=events, now=now)
+                                           events=events, now=now,
+                                           friendliness_score=recognized_friendliness_score)
 
         # ---------- B.11(可选)：用户库 —— 已识别用户在M2时更新"最近交互时间"，
         # 未识别用户满足"连续30s主用户+期间进过M2"门槛后尝试匹配/注册。
@@ -552,12 +574,63 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                                    decision["M"], now)
 
         if face_identifier.recognized_user_id is not None:
-            if decision["M"] == "M2":
+            if primary_user is not None:
                 user_lib.touch(face_identifier.recognized_user_id, now)
                 if face_identifier.last_embedding is not None:
                     user_lib.add_embedding_sample(
                         face_identifier.recognized_user_id, face_identifier.last_embedding
                     )
+
+                # ---------- B.12(可选)：友好度打分 —— 在"已识别用户+这一帧仍被
+                # 追踪为primary_user"下生效，不是随便检测到人脸/手势就计分，避免
+                # 路人的无关动作污染分数。
+                # 2026-07修复(用户实测反馈：做了open_palm/greeting，decision_engine
+                # 明明检测到了，好感度却不变)：这里原本用"decision['M']=='M2'"作为
+                # 门槛，实测发现几乎不生效，原因是两个独立的bug：
+                #   1) fired_stimuli是边沿触发(见decision_engine.py的_fire_stimulus()/
+                #      test_fired_stimuli.py测试2)——手势/意图这类信号只在"刚出现的
+                #      那一帧"进入fired_stimuli，之后哪怕持续做着同一个手势也不会
+                #      重复出现。但M2需要信号连续满足M2_CONFIRM_SECONDS(0.5秒)才真正
+                #      从候选态确认成"M2"(见MResolver.resolve())，等M真的变成"M2"
+                #      的那一帧，边沿事件早就已经在更早的某一帧触发过、从
+                #      fired_stimuli里消失了——两者在时间上基本对不上。
+                #   2) touch/physical_edge:being_carried/physical_edge:shaking/
+                #      shaking_intense这几个事件对应的是D线触摸/D.3抱起-晃动，而
+                #      MResolver.resolve()的优先级是"M3(接触反馈) > M2(非接触反馈)"，
+                #      这几个事件触发的当下M被判定为"M3"，根本不会是"M2"——按旧条件，
+                #      这几类事件(包括权重最重的shaking_intense=-1.0)实质上永远不可能
+                #      计入友好度。
+                #   两个bug加起来，等于旧条件下友好度事件基本只有"极小概率的巧合"才会
+                #   真正生效(比如M2因为别的信号已经确认，这时候又叠加了一个新手势
+                #   变化，边沿事件才刚好和'M2'这一帧对上)。
+                #   改用"primary_user is not None"：不再依赖M-channel的判定结果(它有
+                #   确认延迟和优先级抢占这两种跟"边沿事件"天然不匹配的语义)，只要这一帧
+                #   仍然把这个人追踪为primary_user，就认为fired_stimuli里的事件是这个
+                #   人做的、该计入他的友好度——这本来就已经成立，因为B.9手势识别/B.11
+                #   身份识别都是只对primary_user的裁剪区域跑的，fired_stimuli不会包含
+                #   别人的信号，不需要M-channel这层判定再额外过滤一次。
+                # user_library.FRIENDLINESS_ENABLED=False时下面这些调用全部短路
+                # 成空操作，见user_library.py模块文档。 ----------
+                for fired_key in decision.get("fired_stimuli", []):
+                    user_lib.apply_friendliness_event(face_identifier.recognized_user_id, fired_key)
+
+                # 熟悉度系数用的累计互动时长：只在"这一帧和上一帧是连续的同一个
+                # 已识别用户"时才累加中间的真实经过时间，见prev_friendliness_time
+                # 上面的详细说明。
+                if (prev_friendliness_user_id == face_identifier.recognized_user_id
+                        and prev_friendliness_time is not None):
+                    friendliness_dt = now - prev_friendliness_time
+                    user_lib.accumulate_interaction_time(
+                        face_identifier.recognized_user_id, friendliness_dt
+                    )
+                prev_friendliness_time = now
+                prev_friendliness_user_id = face_identifier.recognized_user_id
+            else:
+                prev_friendliness_time = None
+                prev_friendliness_user_id = None
+        else:
+            prev_friendliness_time = None
+            prev_friendliness_user_id = None
         # 2026-07新增诊断：满足30s+M2门槛后，如果卡在质量门槛/embedding还没算出来，
         # 之前是完全静默地每帧重试、什么都不打印，用户没法判断到底卡在哪一步。
         # 这里记一个原因，跟其余状态一起在下面的1Hz节流打印块里输出。
@@ -604,6 +677,21 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                       f"  match_distance={face_identifier.last_match_distance}")
                 if enrollment_blocked_reason is not None:
                     print(f"[UserLibrary] {enrollment_blocked_reason}")
+                # B.12友好度/熟悉度：只在有已识别用户时打印，陌生人/没有主用户时
+                # 打印出来也没有对应的user_id可看，没有意义。
+                if face_identifier.recognized_user_id is not None:
+                    rid = face_identifier.recognized_user_id
+                    record = user_lib.users.get(rid, {})
+                    friendliness_score = record.get(
+                        "friendliness_score", user_library.FRIENDLINESS_BASELINE)
+                    familiarity_coeff = user_lib.familiarity_coefficient(rid)
+                    print(f"[Friendliness] {user_lib.display_label(rid)}({rid})  "
+                          f"friendliness_score={friendliness_score:.2f}"
+                          f"[{user_library.friendliness_tier_name(friendliness_score)}]  "
+                          f"familiarity={familiarity_coeff:.2f}"
+                          f"[{user_library.familiarity_tier_name(familiarity_coeff)}]  "
+                          f"cumulative_interaction_seconds="
+                          f"{record.get('cumulative_interaction_seconds', 0.0):.1f}")
 
         # ---------- 可视化 ----------
         for person in persons:
@@ -622,6 +710,25 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 known_label = user_lib.display_label(face_identifier.recognized_user_id)
                 if known_label is not None:
                     primary_label = f"{primary_label} {known_label}"
+                    # B.12(可选)：好感度/熟悉度数值也跟着known**标签一起画在检测框上，
+                    # 不用等到看1Hz调试面板的[Friendliness]那行才知道。数值后面的括号
+                    # 就是对应的中文分档名称(见user_library.friendliness_tier_name()/
+                    # familiarity_tier_name())，兼顾"这个数字什么意思"的说明作用，
+                    # 不需要再额外拼"好感度:"这种前缀文字撑长标签。只在总开关
+                    # FRIENDLINESS_ENABLED打开时才展示——关掉之后这两个数值不会再
+                    # 更新，一直显示冻结的旧值反而容易让人误解，不如直接不显示。
+                    if user_library.FRIENDLINESS_ENABLED:
+                        rid_for_label = face_identifier.recognized_user_id
+                        label_record = user_lib.users.get(rid_for_label, {})
+                        label_friendliness = label_record.get(
+                            "friendliness_score", user_library.FRIENDLINESS_BASELINE)
+                        label_familiarity = user_lib.familiarity_coefficient(rid_for_label)
+                        primary_label += (
+                            f"  好感{label_friendliness:.1f}"
+                            f"({user_library.friendliness_tier_name(label_friendliness)})"
+                            f"  熟悉{label_familiarity:.1f}"
+                            f"({user_library.familiarity_tier_name(label_familiarity)})"
+                        )
                 cv2.putText(frame, primary_label, (x1, label_y),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 

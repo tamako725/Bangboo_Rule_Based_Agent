@@ -241,6 +241,76 @@ STIMULUS_CEILINGS = {
     "touch": (20.0, -10.0, 5.0),
 }
 
+# ---------- B.13(可选)：好感度对事件层刺激响应的调制 ----------
+# 用户设计：好感度(user_library.py的friendliness_score，1.0~5.0，3.0中立)偏离
+# 中立值时，事件层("刺激-习惯化-饱和"那套机制)对同一个人的响应会跟着变化，好感度
+# =3.0(中立)时完全不改变现有行为，等价于这个开关不存在。
+#
+# 规则(按用户原话)：
+#   - 好感度<3(越偏离3)：E/I受"上升信息"(ceiling>0的刺激，比如praise/thumbs_up)
+#     刺激幅度越小、回归基准值(0)的速度越快；E/I受"下降信息"(ceiling<0的刺激，
+#     比如teasing/thumbs_down)刺激幅度越大、回归基准值的速度越慢。
+#     U则完全相反：受"上升信息"(比如shaking_intense/teasing，ceiling>0)刺激
+#     幅度越大、回归越慢；受"下降信息"(比如thumbs_up/praise带来的U下降，
+#     ceiling<0)刺激幅度越小、回归越快。
+#   - 好感度>3：跟上面完全相反。
+# 直觉：越不喜欢机器人的人，正面互动越难讨好机器人、效果也很快消退，负面互动却
+# 伤得更深、久久不能平复，机器人对这个人也保持更久的警惕(U不容易降下来)；越喜欢
+# 机器人的人反过来，正面互动效果更明显更持久，负面互动不痛不痒、很快翻篇，机器人
+# 对这个人也更容易安下心来。
+#
+# 只作用于事件层(STIMULUS_CEILINGS这套"刺激"机制)，不影响氛围层(ambient，
+# primary_user_detected/距离/持续被抱着等状态型信号自己的追赶速度不受好感度
+# 影响)——用户原话用的是"上升信息的刺激幅度"这种事件层已有的术语(对应
+# STIMULUS_CEILINGS/STIMULUS_RECOVERY_HALF_LIFE_SECONDS)，氛围层是完全不同的
+# 一套"持续状态朝目标追赶"机制，语义上不适用同一套"信息/刺激"的说法。
+FRIENDLINESS_EUI_MODULATION_ENABLED = True
+
+# 好感度偏离中立值达到最大(1.0分或5.0分，|dev|=2.0)时，被放大方向的幅度/半衰期
+# 变成(1+SENSITIVITY)倍，被压制方向变成(1-SENSITIVITY)倍，中间按偏离比例线性
+# 插值。两个方向分开调，互不影响：AMPLITUDE管"刺激幅度"(对应ceiling的缩放)，
+# HALF_LIFE管"回归基准值的速度"(对应STIMULUS_RECOVERY_HALF_LIFE的缩放，半衰期
+# 越大，数值回落到0越慢，也就是"回归基准值的速度越慢")。
+FRIENDLINESS_EUI_AMPLITUDE_SENSITIVITY = 0.5
+FRIENDLINESS_EUI_HALF_LIFE_SENSITIVITY = 0.8
+
+
+def _friendliness_deviation_ratio(friendliness_score):
+    """
+    好感度分数(1.0~5.0)转成[-1, 1]的偏离比例：3.0(中立)对应0，1.0对应-1，
+    5.0对应+1。friendliness_score为None时(没有已识别用户/用户库未启用/调用方
+    没有接入这个机制)按中立处理返回0——后续算出来的所有调制因子都会是1.0，
+    等价于完全不生效，调用方不强制要求一定要传这个参数。
+    """
+    if friendliness_score is None:
+        return 0.0
+    return _clamp((friendliness_score - 3.0) / 2.0, -1.0, 1.0)
+
+
+def _friendliness_scale_factors(friendliness_score, dimension):
+    """
+    返回(amp_rising, amp_falling, half_life_rising, half_life_falling)四元组：
+    rising指该维度ceiling>=0的刺激("上升信息")该用的缩放系数，falling指
+    ceiling<0的刺激("下降信息")该用的缩放系数。E/I两个维度用同一套极性，U维度
+    极性相反(见模块顶部B.13小节说明)，dimension传"E"/"I"/"U"三选一。
+    FRIENDLINESS_EUI_MODULATION_ENABLED=False时直接返回全1.0，等价于关闭整个
+    B.13机制、行为完全回到调制之前的样子。
+    """
+    if not FRIENDLINESS_EUI_MODULATION_ENABLED:
+        return 1.0, 1.0, 1.0, 1.0
+    t = _friendliness_deviation_ratio(friendliness_score)
+    t_eff = -t if dimension == "U" else t
+    # 下限保护：极端好感度(1.0或5.0分)+较大的SENSITIVITY理论上可能把某个方向的
+    # 系数压到0甚至负数(幅度变号/半衰期变成非正数都没有意义)，clamp住一个很小
+    # 的正数下限，不会真的触发(当前SENSITIVITY取值下限恰好卡在合理范围)，纯粹是
+    # 防御性保险，避免以后有人把SENSITIVITY调大导致数值异常。
+    amp_rising = max(0.05, 1.0 + FRIENDLINESS_EUI_AMPLITUDE_SENSITIVITY * t_eff)
+    amp_falling = max(0.05, 1.0 - FRIENDLINESS_EUI_AMPLITUDE_SENSITIVITY * t_eff)
+    half_life_rising = max(0.1, 1.0 + FRIENDLINESS_EUI_HALF_LIFE_SENSITIVITY * t_eff)
+    half_life_falling = max(0.1, 1.0 - FRIENDLINESS_EUI_HALF_LIFE_SENSITIVITY * t_eff)
+    return amp_rising, amp_falling, half_life_rising, half_life_falling
+
+
 # 会触发"情绪修饰类"intent刺激的8个语义意图标签
 EMOTIVE_INTENTS = {
     "greeting", "praise", "question", "comfort_seeking",
@@ -255,10 +325,10 @@ M2_STRONG_GESTURES = {"open_palm", "thumbs_up", "victory", "love_you", "thumbs_d
 
 # 离散化(0/1)的双阈值迟滞，E/U/I分别独立，一共6个参数，沿用旧版数值(离散化机制
 # 本身这次没有改动，只是输入的连续值来自新的EUIEngine)。
-E_HYSTERESIS_UP = 38.0
-E_HYSTERESIS_DOWN = 36.5
-U_HYSTERESIS_UP = 40.0
-U_HYSTERESIS_DOWN = 35.0
+E_HYSTERESIS_UP = 55.0
+E_HYSTERESIS_DOWN = 50.0
+U_HYSTERESIS_UP = 35.0
+U_HYSTERESIS_DOWN = 30.0
 I_HYSTERESIS_UP = 55.0
 I_HYSTERESIS_DOWN = 45.0
 
@@ -536,6 +606,18 @@ class EUIEngine:
         # 只有触发过的刺激类型才会出现在这个dict里，衰减到可忽略之后会被清理掉。
         self._impulse_categories = {}
 
+        # 2026-07新增：记录"这一帧究竟触发了哪些事件层刺激"，供update()返回值里的
+        # fired_stimuli字段使用。这是B.12友好度打分(user_library.py)复用的钩子——
+        # 友好度需要监听跟EUI完全相同的一批边沿触发事件(gesture:*/intent:*/touch/
+        # physical_edge:*/emotion:face:*等)，但走一套完全独立的、不衰减的长期累积
+        # 模型，不是EUI这种会自动回落的短期情绪。与其在调用方(bombu_live_demo.py)
+        # 里重新写一遍"手势变了没/意图变了没"这些边沿检测逻辑(重复一遍容易两边
+        # 慢慢不一致)，不如让EUIEngine把"这一帧实际触发过哪些key"如实上报出去，
+        # 调用方只需要按需消费，不需要关心这些key是怎么被判定出"刚出现"的。
+        # 只在_fire_stimulus()这一个入口里维护，因为update()里所有事件层触发
+        # 最终都会走这个方法，这里改一处就能覆盖全部事件类型。
+        self._fired_stimuli_this_frame = []
+
         E0, U0, I0 = self._combined()
         self.E_bit = 1 if E0 >= E_HYSTERESIS_UP else 0
         self.U_bit = 1 if U0 >= U_HYSTERESIS_UP else 0
@@ -677,36 +759,59 @@ class EUIEngine:
         self.U_ambient = _clamp(float(U_BASELINE) + u_sum, 0, 100)
         self.I_ambient = _clamp(float(I_BASELINE) + i_sum, 0, 100)
 
-    def _fire_stimulus(self, key):
+    def _fire_stimulus(self, key, friendliness_score=None):
         """
         触发一次key对应的刺激：已消耗额度s_c朝ceiling迈出EVENT_STIMULUS_STEP_RATIO
         比例的一步。s_c离ceiling的差距每次触发都缩小固定比例，永远不会越过ceiling，
         天然满足"第一次跳变最大、同类刺激反复触发递减、且有严格上限"。
         key不在STIMULUS_CEILINGS表里时直接忽略(容错，不报错)。
+
+        friendliness_score：B.13(可选)——触发这个刺激的人当前的好感度分数
+        (1.0~5.0，None表示中立/不参与调制)，用来按_friendliness_scale_factors()
+        缩放这次实际生效的ceiling(不修改STIMULUS_CEILINGS表本身，只在这一次
+        计算里用缩放后的值)。每个维度(E/U/I)按自己的ceiling正负号("上升信息"
+        还是"下降信息")分别决定用哪个缩放系数，不是三个维度共用一个系数。
+        friendliness_score=None或FRIENDLINESS_EUI_MODULATION_ENABLED=False时，
+        _friendliness_scale_factors()返回全1.0，效果等同于完全不调制。
         """
+        # 不管key在不在STIMULUS_CEILINGS表里，都如实记录"这一帧确实触发过这个事件"——
+        # fired_stimuli字段的消费方(比如友好度打分)可能有自己的一套key表，不应该被
+        # EUI这边的STIMULUS_CEILINGS覆盖范围限制住。
+        self._fired_stimuli_this_frame.append(key)
+
         ceiling = STIMULUS_CEILINGS.get(key)
         if ceiling is None:
             return
-        ce, cu, ci = ceiling
         state = self._impulse_categories.setdefault(key, {"E": 0.0, "U": 0.0, "I": 0.0})
-        state["E"] += (ce - state["E"]) * EVENT_STIMULUS_STEP_RATIO
-        state["U"] += (cu - state["U"]) * EVENT_STIMULUS_STEP_RATIO
-        state["I"] += (ci - state["I"]) * EVENT_STIMULUS_STEP_RATIO
+        for dim, base_ceiling in zip(("E", "U", "I"), ceiling):
+            amp_rising, amp_falling, _, _ = _friendliness_scale_factors(friendliness_score, dim)
+            scale = amp_rising if base_ceiling >= 0 else amp_falling
+            effective_ceiling = base_ceiling * scale
+            state[dim] += (effective_ceiling - state[dim]) * EVENT_STIMULUS_STEP_RATIO
 
-    def _decay_impulse_categories(self, dt):
+    def _decay_impulse_categories(self, dt, friendliness_score=None):
         """
         每个已触发过的刺激类型，按自己的恢复半衰期朝0衰减(基于真实经过时间dt，
         不受调用频率影响)。衰减到可忽略的条目直接从dict里清理掉。
+
+        friendliness_score：B.13(可选)，跟_fire_stimulus()同一个参数，语义见那里
+        的文档。这里用来缩放"回归基准值的速度"——每个维度按自己在STIMULUS_CEILINGS
+        表里的原始ceiling正负号("上升信息"/"下降信息")分别决定用哪个半衰期缩放
+        系数，所以同一个刺激类型的E/U/I三个维度现在可能按不同的有效半衰期衰减
+        (在这个调制生效之前，三个维度是共用同一个衰减因子的)。
         """
         if dt <= 0:
             return
         stale_keys = []
         for key, state in self._impulse_categories.items():
-            half_life = STIMULUS_RECOVERY_HALF_LIFE_OVERRIDES.get(key, STIMULUS_RECOVERY_HALF_LIFE_SECONDS)
-            decay_factor = 0.5 ** (dt / half_life) if half_life > 0 else 0.0
-            state["E"] *= decay_factor
-            state["U"] *= decay_factor
-            state["I"] *= decay_factor
+            base_half_life = STIMULUS_RECOVERY_HALF_LIFE_OVERRIDES.get(key, STIMULUS_RECOVERY_HALF_LIFE_SECONDS)
+            ceiling = STIMULUS_CEILINGS.get(key, (0.0, 0.0, 0.0))
+            for dim, base_ceiling in zip(("E", "U", "I"), ceiling):
+                _, _, hl_rising, hl_falling = _friendliness_scale_factors(friendliness_score, dim)
+                hl_scale = hl_rising if base_ceiling >= 0 else hl_falling
+                effective_half_life = base_half_life * hl_scale
+                decay_factor = 0.5 ** (dt / effective_half_life) if effective_half_life > 0 else 0.0
+                state[dim] *= decay_factor
             if abs(state["E"]) < 0.05 and abs(state["U"]) < 0.05 and abs(state["I"]) < 0.05:
                 stale_keys.append(key)
         for key in stale_keys:
@@ -735,7 +840,7 @@ class EUIEngine:
         return ratio > SHAKING_RATIO_THRESHOLD
 
     def update(self, vision_state, audio_state, events, physical_state=None, now=None, speech_counts=True,
-               touch_state=None):
+               touch_state=None, friendliness_score=None):
         """
         vision_state: 线路B的VisionState
         audio_state: 线路C的AudioState
@@ -756,6 +861,11 @@ class EUIEngine:
             不区分具体是head/hand/belly哪个部位、也不区分tap/pat/hold哪种模式，
             只要touch_detected刚变成True(边沿触发，见_prev_touch_detected)，
             就统一触发"touch"这一个刺激类型，见STIMULUS_CEILINGS["touch"]。
+        friendliness_score: B.13(可选)——当前这个人(user_library.py里的
+            friendliness_score，1.0~5.0)，用来调制事件层刺激的响应幅度/回落速度，
+            见模块顶部"B.13(可选)：好感度对事件层刺激响应的调制"小节和
+            _friendliness_scale_factors()的文档。不传/传None按中立(3.0)处理，
+            等价于完全不调制，兼容不关心这个机制的旧调用方。
         返回当前的E/U/I连续值和离散位
         """
         now = now if now is not None else time.time()
@@ -764,6 +874,7 @@ class EUIEngine:
         else:
             dt = max(0.0, now - self._last_update_now)
         self._last_update_now = now
+        self._fired_stimuli_this_frame = []  # 每帧重新统计，见__init__里的字段说明
 
         # ---- 氛围层：每个信号独立朝自己的目标追赶(见_update_ambient_signal_states()) ----
         self._update_no_eye_contact_timer(vision_state, now)
@@ -771,17 +882,17 @@ class EUIEngine:
         self._update_ambient_signal_states(ambient_contributions, dt)
 
         # ---- 事件层：先衰减已有的饱和状态，再处理这一帧新触发的刺激 ----
-        self._decay_impulse_categories(dt)
+        self._decay_impulse_categories(dt, friendliness_score)
 
         if events.get("loud_noise"):
-            self._fire_stimulus("loud_noise")
+            self._fire_stimulus("loud_noise", friendliness_score)
 
         # 线路D.2触觉：head/hand/belly三个部位、tap/pat/hold三种模式统一算一次"被摸了"，
         # 不区分具体部位/模式。只在touch_detected刚变成True的那一帧触发一次(边沿触发)，
         # 避免同一次触摸在"维持True展示"的那几帧里被重复计次。
         touch_detected = bool(touch_state.get("touch_detected")) if touch_state else False
         if touch_detected and not self._prev_touch_detected:
-            self._fire_stimulus("touch")
+            self._fire_stimulus("touch", friendliness_score)
         self._prev_touch_detected = touch_detected
 
         # keyword是ASR识别出来的关键词，属于"语音相关"信号，用户没面对机器人时不算数
@@ -791,13 +902,13 @@ class EUIEngine:
         # 被keyword和intent:teasing重复计两次分。
         if (events.get("keyword_just_detected") and speech_counts
                 and audio_state.get("semantic_intent") != "teasing"):
-            self._fire_stimulus("keyword")
+            self._fire_stimulus("keyword", friendliness_score)
 
         # 静态手型(线路B.9)：视觉信号，不受speech_counts影响。只在"刚出现"这一帧
         # 触发，同一手势持续多帧不重复触发。
         hand_gesture = vision_state.get("hand_gesture")
         if hand_gesture and hand_gesture != self._prev_hand_gesture:
-            self._fire_stimulus(f"gesture:{hand_gesture}")
+            self._fire_stimulus(f"gesture:{hand_gesture}", friendliness_score)
         self._prev_hand_gesture = hand_gesture
 
         # 语义意图(线路C.5)"情绪修饰类"：只在intent变化(切到一个新值，含从其他intent
@@ -808,7 +919,7 @@ class EUIEngine:
         if (semantic_intent in EMOTIVE_INTENTS
                 and semantic_intent != self._prev_semantic_intent
                 and speech_counts):
-            self._fire_stimulus(f"intent:{semantic_intent}")
+            self._fire_stimulus(f"intent:{semantic_intent}", friendliness_score)
         self._prev_semantic_intent = semantic_intent
 
         # 语音情绪(线路C)与表情识别(线路B)：分别独立做"刚变化"边沿检测，两路各自
@@ -818,13 +929,13 @@ class EUIEngine:
         if (speech_emotion in EMOTIVE_EMOTIONS
                 and speech_emotion != self._prev_speech_emotion
                 and speech_counts):
-            self._fire_stimulus(f"emotion:speech:{speech_emotion}")
+            self._fire_stimulus(f"emotion:speech:{speech_emotion}", friendliness_score)
         self._prev_speech_emotion = speech_emotion
 
         face_emotion = vision_state.get("face_emotion")
         if (face_emotion in EMOTIVE_EMOTIONS
                 and face_emotion != self._prev_face_emotion):
-            self._fire_stimulus(f"emotion:face:{face_emotion}")
+            self._fire_stimulus(f"emotion:face:{face_emotion}", friendliness_score)
         self._prev_face_emotion = face_emotion
 
         # D.3物理状态刚变化为being_carried/shaking的那一下冲击感(边沿触发一次)，
@@ -833,7 +944,7 @@ class EUIEngine:
         physical_label = physical_state.get("physical_state") if physical_state else None
         if (physical_label in ("being_carried", "shaking")
                 and physical_label != self._prev_physical_label):
-            self._fire_stimulus(f"physical_edge:{physical_label}")
+            self._fire_stimulus(f"physical_edge:{physical_label}", friendliness_score)
         self._prev_physical_label = physical_label
 
         # ---- 剧烈晃动比例检测：2026-07归并进事件层，条件持续成立期间每帧都重新
@@ -844,7 +955,7 @@ class EUIEngine:
         shake_intensity_active = physical_state.get("shake_intensity_active") if physical_state else None
         is_shaking_intensely = self._check_shaking_ratio(shake_intensity_active, now)
         if is_shaking_intensely:
-            self._fire_stimulus("shaking_intense")
+            self._fire_stimulus("shaking_intense", friendliness_score)
 
         E, U, I = self._combined()
 
@@ -867,6 +978,10 @@ class EUIEngine:
             "E_bit": self.E_bit, "U_bit": self.U_bit, "I_bit": self.I_bit,
             "reasons": reasons,
             "reasons_by_dimension": reasons_by_dimension,
+            # 2026-07新增：这一帧实际触发过的事件层刺激key列表(可能重复，比如
+            # shaking_intense持续成立时每帧都会出现一次)，供友好度打分等下游
+            # 消费方使用，见__init__里_fired_stimuli_this_frame字段的说明。
+            "fired_stimuli": list(self._fired_stimuli_this_frame),
         }
 
     def _ambient_gap_entries(self, ambient_contributions):
@@ -1294,7 +1409,14 @@ class RuleBasedDecisionEngine:
         self.speech_attention_gate = SpeechAttentionGate()
 
     def update(self, vision_state, audio_state, touch_state=None, safety_state=None,
-               physical_state=None, events=None, now=None):
+               physical_state=None, events=None, now=None, friendliness_score=None):
+        """
+        friendliness_score: B.13(可选)——当前这个人的好感度分数(1.0~5.0，None为
+        中立/不参与调制)，原样透传给EUIEngine.update()，用来调制事件层刺激的
+        响应幅度/回落速度，见decision_engine.py模块顶部"B.13(可选)"小节说明。
+        调用方(bombu_live_demo.py)应该传"当前已识别用户的friendliness_score"，
+        没有已识别用户/用户库未启用时不传(按中立处理)。
+        """
         now = now if now is not None else time.time()
         events = events or {}
 
@@ -1303,7 +1425,8 @@ class RuleBasedDecisionEngine:
         speech_counts = self.speech_attention_gate.update(vision_state, audio_state)
 
         eui_bits = self.eui_engine.update(vision_state, audio_state, events, physical_state, now,
-                                           speech_counts=speech_counts, touch_state=touch_state)
+                                           speech_counts=speech_counts, touch_state=touch_state,
+                                           friendliness_score=friendliness_score)
         m, m_reason = self.m_resolver.resolve(vision_state, audio_state, touch_state, safety_state, events, now,
                                                physical_state, speech_counts=speech_counts)
 
@@ -1319,5 +1442,9 @@ class RuleBasedDecisionEngine:
             "E_bit": eui_bits["E_bit"], "U_bit": eui_bits["U_bit"], "I_bit": eui_bits["I_bit"],
             "eui_reasons": eui_bits["reasons"],  # 当前正在影响EUI的原因，按影响力排序，供UI展示
             "eui_reasons_by_dimension": eui_bits["reasons_by_dimension"],  # 同一份数据按E/U/I拆开，每维度氛围+事件两行
+            # 2026-07新增：这一帧EUIEngine内部实际触发过的事件层刺激key列表，
+            # 原样透传，供B.12友好度打分等下游消费方使用，见EUIEngine.update()里
+            # fired_stimuli字段的说明。
+            "fired_stimuli": eui_bits["fired_stimuli"],
             **action,
         }

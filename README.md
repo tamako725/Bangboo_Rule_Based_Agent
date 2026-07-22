@@ -1,6 +1,13 @@
 # 邦布（Bombo）感知与决策系统
 
-版本：`0.2.2`（见 [VERSION](VERSION)，开发中，未做正式发布）
+版本：`0.3.0`（见 [VERSION](VERSION)，开发中，未做正式发布）
+
+版本变化：
+
+- `0.3.0`：加入用户陪伴及好感度机制
+- `0.2.2`：优化表情检测&控制检测频率降低算力消耗
+- `0.2.1`：优化校准EUI变化机制
+- `0.2.0`：优化相机晃动状态下系统稳定性
 
 邦布机器人头部的感知-决策系统：通过摄像头、麦克风、触觉/IMU 传感器采集环境与用户信号，
 经规则引擎输出机器人的行为通道（M）与情绪化连续状态（E/U/I），驱动上层动作表现（表情、
@@ -45,7 +52,8 @@ bombo-vision/
 ├── test_hand_gesture_recognizer.py # B.9手势识别降频/阈值/平滑/reset()回归测试（assert式，给GestureRecognizer打桩）
 ├── test_crop_isolation_regression.py # cropped_display/cropped_bgr隔离回归测试（防止debug画点污染模型输入，源码静态检查+numpy语义验证）
 ├── test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则的时序逻辑回归（assert式）
-├── test_user_library.py         # B.11用户库匹配/LRU淘汰/注册门槛回归测试（assert式，不需要摄像头/deepface）
+├── test_user_library.py         # B.11用户库匹配/LRU淘汰/注册门槛+B.12友好度/熟悉度回归测试（assert式，不需要摄像头/deepface）
+├── test_fired_stimuli.py        # decision_engine.py fired_stimuli事件钩子回归测试（B.12友好度打分复用，assert式）
 ├── test_emotion_recognizer.py   # B.6表情识别标签映射/阈值/平滑回归测试（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
 ├── test_occlusion_detector.py   # B.8遮挡检测"人脸够格覆盖判定"回归测试（assert式，合成图像，不需要摄像头）
 ├── test_face_identifier.py      # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归测试（assert式，给DeepFace打桩控制返回值）
@@ -265,17 +273,124 @@ USB摄像头/家用光照条件下能做到"猜出大概是谁"这类个性化�
 这套机制当成安全认证用；自动拍照涉及生物识别敏感信息，请只在明确告知/获得同意的场景
 下启用。
 
+### 3.6 友好度打分/熟悉度系数（B.12，可选）
+
+给每个已注册用户（B.11用户库里的成员）维护一个长期的"友好度印象"（1.0~5.0，3.0为
+中立）和一个独立展示的"熟悉度系数"（1.0~1.5），代码都在`user_library.py`里，
+数据也存在同一份`user_library/index.json`里（每个用户记录新增`friendliness_score`
+/`friendliness_categories`/`cumulative_interaction_seconds`三个字段）。
+
+- **总开关**：`user_library.FRIENDLINESS_ENABLED`（默认`True`），跟`FACE_ID_ENABLED`
+  同样的风格，设`False`即可完全禁用，不影响B.11本身的识别/注册功能。
+- **事件来源**：不重新做一遍事件检测，直接复用`decision_engine.py`事件层已经边沿
+  触发过的信号——`RuleBasedDecisionEngine.update()`返回值里新增的`fired_stimuli`
+  字段，如实记录这一帧`EUIEngine`内部触发过的所有刺激key（`gesture:thumbs_up`/
+  `intent:praise`/`touch`/`physical_edge:being_carried`/`shaking_intense`/
+  `emotion:face:angry`等），`bombu_live_demo.py`只是在"已识别用户+decision["M"]==
+  "M2"（真实互动）"这个既有门槛下，把这份清单喂给`UserLibrary.apply_friendliness_
+  event()`。
+- **【重要修复】事件应用门槛曾经几乎从不生效**：最初的实现用`decision["M"] ==
+  "M2"`作为"这一帧要不要把`fired_stimuli`里的事件计入友好度"的门槛，用户实测
+  反馈"做了open_palm/greeting，明明检测到了，好感度却不变"，排查后发现是两个
+  独立bug叠加：① `fired_stimuli`是边沿触发（只在信号刚出现的那一帧出现，见
+  `test_fired_stimuli.py`测试2），但`MResolver.resolve()`要求M2信号连续满足
+  `M2_CONFIRM_SECONDS`(0.5秒)才真正确认成`"M2"`——等M真的变成`"M2"`时，边沿事件
+  往往已经在更早的那一帧触发过并从`fired_stimuli`里消失了，两者时间对不上；
+  ② `touch`/`physical_edge:being_carried`/`physical_edge:shaking`/
+  `shaking_intense`这几个事件对应的是M3(接触反馈)，而`MResolver`优先级是
+  "M3 > M2"——这几个事件触发的当下M被判成`"M3"`，永远不可能是`"M2"`，按旧条件
+  这几类事件（包括权重最重的`shaking_intense`，当前值见
+  `user_library.FRIENDLINESS_EVENT_CEILINGS`）实质上根本没法计分。
+  修复：把门槛从`decision["M"] == "M2"`改成`primary_user is not None`——不再
+  依赖M-channel的判定结果（它天生带确认延迟和优先级抢占，跟"边沿事件"语义不
+  匹配），只要这一帧仍然把这个人追踪为`primary_user`就认为`fired_stimuli`是
+  他做的、该计分。这本来就已经成立：B.9手势识别/B.11身份识别只对
+  `primary_user`的裁剪区域跑，`fired_stimuli`不会混进别人的信号，不需要
+  M-channel再额外过滤一次。
+- **打分模型**：跟`decision_engine.py`事件层同一套"刺激-饱和"数学
+  （`state += (ceiling - state) * FRIENDLINESS_STEP_RATIO`），但**不做衰减**——
+  友好度是长期印象，不会像EUI那样几十秒/几分钟后自动回落到中立。每个事件类型独立
+  收敛到自己的ceiling（同一种行为反复刷不会无限拉分），最终展示分数=
+  `clamp(3.0 + 所有类型累计偏离量之和, 1.0, 5.0)`。具体每类事件的ceiling见
+  `user_library.FRIENDLINESS_EVENT_CEILINGS`。
+- **表情范围的设计取舍**：负面表情只计入`angry`/`disgust`，不含`sad`/`fear`——
+  `sad`更可能是用户自己心情不好、跟机器人无关；`fear`更可能是机器人的动作/声音
+  吓到了用户，是机器人的问题，不该扣用户好感度。
+- **熟悉度系数**：纯粹是"累计互动时长"（只在M2时累加，跟`touch()`同一口径）的
+  阶梯函数，`familiarity_coefficient_from_seconds()`：5分钟→1.1，15分钟→1.2，
+  60分钟→1.3，24小时→1.4，144小时→1.5，不满5分钟是基准值1.0。**这是一个独立
+  展示的数字，不参与友好度分数的计算**，两者不相乘也不相加。
+- **分档命名**：数字之外，`user_library.friendliness_tier_name()`/
+  `familiarity_tier_name()`给每个数值区间/取值配了一个名字，跟数字一起展示。
+  如实说明一下：搜索过绝区零（ZZZ）游戏内"信赖度"系统的实际命名，没找到一份
+  可核实的官方分档称号列表（该系统更像数值等级+剧情解锁，不是一套丰富的自定义
+  称号体系），所以下面这两套名字不是照抄官方原文，而是按ZZZ整体的"绳网/信号/
+  权限"赛博朋克黑客美学原创拟的——友好度用"信号强度"打比方（`FRIENDLINESS_
+  TIER_NAMES`），熟悉度用"访问权限等级"打比方（`FAMILIARITY_TIER_NAMES`），
+  跟游戏世界观常见用词（绳网、频道、权限、节点）风格一致，想换名字直接改这两张
+  表即可，不影响任何计算逻辑：
+
+  | 友好度区间 | 名称 | 熟悉度系数 | 名称 |
+  | --- | --- | --- | --- |
+  | [1.0, 2.0) | 警戒信号 | 1.0 | 访客权限 |
+  | [2.0, 3.0) | 微弱信号 | 1.1 | 临时授权 |
+  | [3.0, 4.0) | 清晰信号 | 1.2 | 常驻权限 |
+  | [4.0, 5.0] | 共鸣频道 | 1.3 | 信任节点 |
+  | | | 1.4 | 核心节点 |
+  | | | 1.5 | 最高权限 |
+
+- **查看方式**：`python manage_user_library.py --list`会一并显示这两个数字和
+  对应的档位名称；`bombu_live_demo.py`运行时1Hz调试面板里`[Friendliness]`
+  那一行也会打印当前已识别用户的实时数值+档位名称。
+
+### 3.7 好感度调制EUI事件层响应（B.13，可选）
+
+好感度不只是一个静态展示数字——用户设计：好感度偏离中立值(3.0)时，会反过来影响
+`decision_engine.py`事件层("刺激-习惯化-饱和"那套`STIMULUS_CEILINGS`机制)对
+**同一个人**的响应幅度和回落速度，好感度=3.0(或不传)时完全不改变现有行为。
+代码都在`decision_engine.py`里（`_friendliness_scale_factors()`/
+`_friendliness_deviation_ratio()`），`bombu_live_demo.py`只是在调用
+`decision_engine.update()`前查出当前已识别用户的`friendliness_score`传进去。
+
+- **规则**（原话）：好感度<3时，E/I受"上升信息"(ceiling>0的刺激，比如
+  `praise`/`thumbs_up`)刺激幅度越小、回落越快；受"下降信息"(ceiling<0的刺激，
+  比如`teasing`/`thumbs_down`)刺激幅度越大、回落越慢。U完全相反——受"上升信息"
+  (比如`shaking_intense`/`teasing`)刺激幅度越大、回落越慢；受"下降信息"
+  (比如`thumbs_up`/`praise`带来的U下降)刺激幅度越小、回落越快。好感度>3时跟
+  上面完全相反。直觉：越不喜欢机器人的人，正面互动越难讨好、效果越快消退，
+  负面互动却伤得更深、更久不能平复，机器人对这个人也保持更久的警惕；越喜欢
+  机器人的人反过来。
+- **只作用于事件层，不影响氛围层**：氛围层(`primary_user_detected`/距离/持续
+  被抱着等状态型信号自己朝目标追赶的速度)不受好感度影响——用户原话用的是
+  "刺激幅度"这种事件层已有的术语，氛围层是完全不同的一套机制，语义上不适用。
+- **调制方式**：不修改`STIMULUS_CEILINGS`/`STIMULUS_RECOVERY_HALF_LIFE_*`表
+  本身，只在每次触发/衰减时用`FRIENDLINESS_EUI_AMPLITUDE_SENSITIVITY`(0.5)/
+  `FRIENDLINESS_EUI_HALF_LIFE_SENSITIVITY`(0.8)算出的缩放系数临时缩放这次
+  生效的ceiling/半衰期——好感度偏离中立值达到最大(1.0或5.0分)时，被放大方向
+  变成`(1+SENSITIVITY)`倍，被压制方向变成`(1-SENSITIVITY)`倍，中间线性插值。
+  每个刺激类型的E/U/I三个维度分别按自己的ceiling正负号("上升信息"还是"下降
+  信息")决定用哪个方向的系数，不是整个刺激类型共用一个系数（这也意味着调制
+  生效后，同一个刺激类型的E/U/I现在可能按不同的有效半衰期衰减，调制之前三者
+  是共用同一个衰减因子的）。
+- **总开关**：`decision_engine.FRIENDLINESS_EUI_MODULATION_ENABLED`（默认
+  `True`），设`False`即可完全禁用，行为回到调制之前的样子。
+- **向后兼容**：`EUIEngine.update()`/`RuleBasedDecisionEngine.update()`新增的
+  `friendliness_score`参数默认`None`，按中立(3.0)处理——所有已有调用方(包括
+  全部旧测试)不用改一行代码，行为完全不变。
+
 ### 4. 运行测试
 
 ```bash
 python test_decision_engine.py    # 决策引擎状态转移/EUI迟滞回归（trace式，人工核对打印内容）
 python test_c5_integration.py     # C.5语义意图+COMMAND_STOP+M3联调（assert式，失败会抛异常）
 python test_eui_habituation.py    # EUIEngine"刺激-习惯化-饱和"机制验证（trace式，人工核对打印内容）
+python test_friendliness_eui_modulation.py # B.13好感度调制EUI事件层响应幅度/回落速度回归（assert式，纯decision_engine.py逻辑，不依赖重依赖）
 python test_primary_user_tracker.py  # B.2主用户选择/延续/挑战逻辑+候选侦察降频结转回归（assert式，会给mediapipe/ultralytics/deepface打桩，不需要真的装这些重依赖）
 python test_hand_gesture_recognizer.py # B.9手势识别降频/阈值/平滑/reset()回归（assert式，给GestureRecognizer打桩）
 python test_crop_isolation_regression.py # cropped_display/cropped_bgr隔离回归（防止debug画点污染模型输入，源码静态检查+numpy语义验证）
 python test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则回归，含ASR延迟场景（assert式）
-python test_user_library.py       # B.11用户库匹配/LRU淘汰/30s+M2注册门槛回归（assert式，只依赖cv2/numpy）
+python test_user_library.py       # B.11用户库匹配/LRU淘汰/30s+M2注册门槛+B.12友好度/熟悉度回归（assert式，只依赖cv2/numpy）
+python test_fired_stimuli.py      # decision_engine.py fired_stimuli字段回归（B.12友好度打分复用的事件钩子，assert式）
 python test_emotion_recognizer.py # B.6表情识别标签映射/逐类阈值/多数投票平滑回归（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
 python test_occlusion_detector.py # B.8遮挡检测"看到够格的人脸就否决遮挡判定"回归（assert式，合成图像，不需要摄像头）
 python test_face_identifier.py    # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归（assert式，给DeepFace打桩控制返回值/调用次数）
@@ -478,10 +593,24 @@ M行为通道/动作编码，不直接驱动舵机，动作表现层需要自行
   直到下一次identity_version变化。真正治本的办法是用`manage_user_library.py`把
   库里因为历史bug重复注册的条目清理掉(比如确认known01/known02其实是同一人，删掉
   其中一个)，从根上减少这种"两份高度相似embedding互相竞争"的情况。
+- **B.12友好度/熟悉度数值+分档名称也叠加到了实时画面的检测框标签上**：
+  `bombu_live_demo.py`可视化部分，`primary_user known01`标签后面现在会追加
+  `好感X.X(档位名)  熟悉X.X(档位名)`，跟`manage_user_library.py --list`/
+  `[Friendliness]`调试行展示的是同一份数据(`user_library.friendliness_tier_
+  name()`/`familiarity_tier_name()`)，`FRIENDLINESS_ENABLED=False`时不显示这部分
+  （避免一直显示冻结不更新的旧值造成误解）。**已知风险，如实告知**：这段文字里的
+  中文字符（"好感"/"熟悉"以及"警戒信号"这类分档名称）是用`cv2.putText`的内置
+  Hershey字体画的，这套字体本身不含CJK字形——OpenCV官方就没有提供开箱即用的中文
+  渲染能力，本文件里更早的`"!! SAFETY_OVERRIDE (跌落/安全事件) !!"`那行其实已经
+  是同样的问题，只是此前没人specifically验证过。实际效果取决于运行环境的OpenCV
+  构建和系统字体后备机制，**没有在真实设备上验证过这几个中文字符能不能正常显示，
+  很可能会看到空白方块或乱码**，不是承诺一定能正确渲染。如果实测确认显示不正常，
+  真正的解决办法是引入PIL(Pillow)+CJK字体文件，单独把这一小块标签区域转成PIL
+  图像画完再贴回`frame`(不必整帧走PIL，控制性能开销)，目前出于"不引入新依赖/
+  新字体文件部署风险"的考虑没有默认做这层处理，等确认有没有必要再加。
 
 ---
 
 ## 版本记录
 
-当前版本见 [VERSION](VERSION) 文件。项目处于早期活跃开发阶段，尚未建立CHANGELOG，版本变更
-请结合 `git log` 查看具体提交。
+当前版本见 [VERSION](VERSION) 文件；主要版本变化已列在本文档顶部版本号后。
