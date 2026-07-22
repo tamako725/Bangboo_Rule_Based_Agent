@@ -11,7 +11,9 @@
         改用 MediaPipe Tasks API (FaceLandmarker)，
         旧版 mp.solutions.face_mesh 在近期版本里不稳定，官方已转向Tasks API。
     B.6 表情识别（angry/happy/sad/neutral/fear/disgust/surprise/unknown）
-        用DeepFace，复用B.5的关键点算紧凑人脸框，1-2Hz降频+多数投票平滑。
+        2026-07更新：底层模型从DeepFace自带表情分类器换成HSEmotion(enet_b2_7,
+        ONNX Runtime推理)，原因/选型见EMOTION_MODEL_NAME上面的注释。复用B.5的
+        关键点算紧凑人脸框，1-2Hz降频+多数投票平滑，这部分工程结构未变。
     B.7 对视检测（eye_contact）
         复用B.5的关键点，用OpenCV solvePnP算头部yaw/pitch角度，
         简化方案：只用头部朝向近似判断，不做虹膜级别的精细视线估计。
@@ -35,14 +37,16 @@
         这是线路B对外交付给线路E的最终接口，控制台每秒打印一次当前状态供检查。
 
 运行方式：
-    pip install ultralytics opencv-python mediapipe deepface tf-keras numpy
+    pip install ultralytics opencv-python mediapipe deepface tf-keras hsemotion-onnx numpy
 
     首次运行会自动下载两个模型文件：
         face_landmarker.task (人脸关键点)
         gesture_recognizer.task (B.9静态手势识别)
     需要能访问 storage.googleapis.com，下载一次后会缓存在当前目录，
     以后运行不会重复下载。
-    DeepFace首次运行也会自动下载它自己的表情识别模型权重，同样只需一次。
+    DeepFace首次运行会自动下载它自己的人脸识别模型权重(B.11用户库用，见user_library.py)。
+    HSEmotion(B.6表情识别用)首次运行会自动下载enet_b2_7的ONNX模型权重到
+    ~/.hsemotion/ 缓存目录（不在项目目录下，不需要额外.gitignore），同样只需一次。
 
     python line_b_dev.py
 
@@ -61,9 +65,12 @@ import cv2
 import numpy as np
 import mediapipe as mp
 from deepface import DeepFace
+from hsemotion_onnx.facial_emotions import HSEmotionRecognizer
 from mediapipe.tasks import python as mp_tasks
 from mediapipe.tasks.python import vision as mp_vision
 from ultralytics import YOLO
+
+import user_library
 
 # ---------- B.2 配置区 ----------
 # 2026-07更新：主用户"是不是够格"的判定标准从"人体检测框占画面比例"改成
@@ -76,6 +83,31 @@ FACE_AREA_THRESHOLD = 0.01   # 主用户判定阈值(占位/未实测校准)：�
                               # 小很多，不能直接沿用AREA_THRESHOLD=0.1这个量级。
 CONF_THRESHOLD = 0.5
 MODEL_NAME = "yolov8n.pt"
+# 2026-07新增：YOLO推理时实际喂给模型的分辨率，跟摄像头原始画面分辨率无关(ultralytics
+# 内部会自动做letterbox缩放)。yolov8n默认是640，但B线是"每帧必跑"的三个模型之一
+# (另外两个是B.9手势识别、B.5人脸关键点)，在算力有限的边缘设备(Jetson Orin
+# Nano/树莓派5这个量级)上640分辨率的全画面检测成本偏高，容易拖累整体帧率。降到416
+# (32的整数倍，避免ultralytics内部再做额外的尺寸取整)能明显降低这部分开销，代价是
+# 对画面里很小/很远的人体检测能力会打折扣——这个项目场景是"近距离人机交互"，人本来
+# 就该占画面相当比例才谈得上是"主用户"候选(参考AREA_THRESHOLD/FACE_AREA_THRESHOLD)，
+# 不依赖检测画面远处的小个体，416分辨率下的精度损失对这个场景基本不影响。
+YOLO_INFERENCE_IMGSZ = 416
+
+# 2026-07新增：B.2候选人脸侦察(face_scout_landmarker)降频间隔。这一步原来对画面里
+# 每一个通过AREA_THRESHOLD预筛选的候选人都跑一次mediapipe人脸关键点检测，画面人越多
+# 总开销越大，是B线除YOLO/手势/主用户人脸关键点这三个"每帧必跑"模型之外，边缘设备上
+# 第二容易失控的开销来源。
+# 取值0.2秒(约5Hz)：参考SWITCH_HYSTERESIS_SECONDS=1.5秒(挑战者需要持续够格这么久
+# 才能真正换掉主用户)，0.2秒的降频间隔相对这个窗口足够小(1.5/0.2=7.5次刷新)，不会
+# 影响换人判定的准确性；同时对"画面里出现新的人，多久能被识别成候选人"这类初次配对
+# 场景，0.2秒的延迟人眼也感知不到。
+# 注意：只对"非当前主用户"的候选人生效降频，主用户自己每帧仍然重新检测——
+# B.8遮挡判定/B.11入库质量门槛都依赖主用户的face_area_ratio保持实时，不能被这里的
+# 降频拖慢。跳过侦察的帧不是简单把非主用户候选人的face_area_ratio当成0.0，而是结转
+# 上一次真实侦察的结果(见lookup_cached_face_area_ratio())——直接置0会导致
+# PrimaryUserTracker.update()里"没有任何候选人够格"从而重置挑战计时器
+# (self.switch_candidate = None那一支)，实质性破坏换人功能，不是简单的精度损失。
+CANDIDATE_FACE_SCOUT_INTERVAL_SECONDS = 0.2
 
 # ---------- B.3 配置区 ----------
 IOU_MATCH_THRESHOLD = 0.3
@@ -111,15 +143,27 @@ FACE_MIN_TRACKING_CONFIDENCE = 0.5
 
 # ---------- B.6 配置区 ----------
 # 表情识别，7类标准FER类别，与线路C语音情绪识别的类别体系保持一致
+# 2026-07更新：底层模型从DeepFace自带的表情分类器换成HSEmotion(av-savchenko)，
+# 原因是DeepFace那个模型是2018年的小CNN，FER2013测试集准确率只有~57%，明显落后于
+# 现在的水平；HSEmotion的enet_b2系列在AffectNet上训练，实测通常明显更准。
+# 这里选的是`enet_b2_7`这个7类版本(不含contempt)，跟项目现有的7类taxonomy正好对上，
+# 不需要做类别映射/丢弃。
+# 用的是hsemotion-onnx(ONNX Runtime推理)而不是hsemotion(PyTorch推理)：本文件已经
+# 通过ultralytics隐式带了torch、又要跟mediapipe同进程跑，README里明确记录过
+# "mediapipe和torch/funasr同进程会mutex冲突"这类ABI层面的坑(见bombu_live_demo.py
+# 顶部说明)——虽然现在的YOLO+mediapipe组合已经证明torch本身不是不能跟mediapipe
+# 共存，但没有必要再引入一个没在这个项目里验证过的PyTorch推理路径去多担一份风险，
+# onnxruntime是独立于torch的轻量推理运行时，没有这层历史包袱，更稳妥。
+EMOTION_MODEL_NAME = "enet_b2_7"
 EMOTION_INFER_INTERVAL_SECONDS = 0.6   # 推理间隔，约1.7Hz，落在文档要求的1-2Hz区间
 EMOTION_SMOOTHING_WINDOW_SECONDS = 1.5 # 多数投票的时间窗口，对应文档"1-2秒窗口"
 # 2026-07更新：置信度阈值不再是7类统一的一个值，也不再是两档，而是拆到接近
-# 逐类：happy误判成本最低，阈值维持0.6；surprise阈值提到0.8；sad/angry/fear/
-# disgust这4类误判成本最高(容易引发不必要的负面响应)，阈值提到0.9，判定最谨慎。
-# neutral和其他兜底情况仍用0.6。
+# 逐类：happy误判成本最低，阈值维持0.6；surprise阈值维持0.8；sad/angry/fear/
+# disgust这4类误判成本最高(容易引发不必要的负面响应)，阈值定为0.8(原0.9下调)，
+# 判定仍然比happy/neutral谨慎，但不用9成把握才认。neutral和其他兜底情况仍用0.6。
 EMOTION_CONFIDENCE_THRESHOLD_HAPPY = 0.6      # happy
 EMOTION_CONFIDENCE_THRESHOLD_SURPRISE = 0.8   # surprise
-EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE = 0.9   # sad/angry/fear/disgust
+EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE = 0.8   # sad/angry/fear/disgust
 EMOTION_CONFIDENCE_THRESHOLD_DEFAULT = 0.6    # neutral及其他兜底情况
 
 # ---------- B.7 配置区 ----------
@@ -146,6 +190,11 @@ FACE_LANDMARK_INDEX_LEFT_EYE_LEFT_CORNER = 33
 FACE_LANDMARK_INDEX_RIGHT_EYE_RIGHT_CORNER = 263
 FACE_LANDMARK_INDEX_LEFT_MOUTH_CORNER = 61
 FACE_LANDMARK_INDEX_RIGHT_MOUTH_CORNER = 291
+# 2026-07新增，供B.11自己做人脸对齐用：每只眼睛再加一个内角点，跟已有的外角点
+# (33/263)取中点近似眼睛中心，比单用一个角点更稳定。468点模型没做iris
+# refine，没有虹膜关键点可用，内外角中点是省事又够用的近似。
+FACE_LANDMARK_INDEX_LEFT_EYE_INNER_CORNER = 133
+FACE_LANDMARK_INDEX_RIGHT_EYE_INNER_CORNER = 362
 
 # ---------- B.9 配置区 ----------
 # 静态手型识别(点赞/倒竖大拇指/比耶/握拳/张开手掌/指向/爱你手势)，用MediaPipe
@@ -172,6 +221,12 @@ HAND_GESTURE_MIN_SCORE = 0.6   # 模型给出的类别置信度低于这个值�
                                 # 时给出的低置信度类别污染下游判断(占位值，需实测校准)
 HAND_GESTURE_SMOOTHING_WINDOW_SECONDS = 0.5  # 短窗口多数投票平滑，跟B.6/B.7/B.8同样的做法，
                                 # 避免单帧误判导致手势标签来回跳变
+# 2026-07新增：手势识别原来是B线里唯一一个"每帧无脑跑"、完全没做降频的模型(B.6表情
+# 已经有EMOTION_INFER_INTERVAL_SECONDS，B.11身份识别也有自己的间隔)，边缘设备上优化
+# 卡顿时补上这个降频。取值方式参考EMOTION_INFER_INTERVAL_SECONDS=0.6s跟
+# EMOTION_SMOOTHING_WINDOW_SECONDS=1.5s的比例(窗口/间隔≈2.5，保证平滑窗口内至少能
+# 采到2-3个样本，多数投票才有意义)：这里窗口是0.5s，按同样比例算出间隔≈0.2s。
+HAND_GESTURE_INFER_INTERVAL_SECONDS = 0.2
 
 # MediaPipe原始类别名 -> 项目内统一使用的手势标签(snake_case，跟gesture字段的wave/reach/
 # none/cover_camera风格保持一致)。"Unknown"是模型本身在极低置信度时可能给出的类别，
@@ -364,6 +419,74 @@ def compute_face_bbox_from_landmarks(landmarks, image_width, image_height, margi
     return (x1, y1, x2, y2)
 
 
+def estimate_eye_centers_from_landmarks(landmarks, crop_width, crop_height, offset_x=0, offset_y=0):
+    """
+    对应文档 B.11：从B.5已经算出的关键点里估算双眼中心点，供自己做人脸对齐用，
+    不需要再让DeepFace内部跑一次检测器去找眼睛位置(那是centerface这类detector_
+    backend在做的事，见FaceIdentifier.maybe_update()里的说明)。
+
+    每只眼用"外角+内角"两个关键点取中点做近似。
+
+    landmarks的x/y是0-1归一化坐标，相对(crop_width, crop_height)这个坐标系。
+    offset_x/offset_y：如果调用方最终要的是相对另一个更小子区域(比如
+    compute_face_bbox_from_landmarks()裁出来的face_only_crop)的坐标，传入这个
+    子区域左上角在(crop_width, crop_height)坐标系里的像素偏移，这里会减掉。
+
+    返回 (left_eye_xy, right_eye_xy)，各是(x, y)像素坐标tuple；
+    关键点索引越界(理论上不应该发生，468点模型固定了点数，防御性处理)时返回None。
+    """
+    try:
+        left_outer = landmarks[FACE_LANDMARK_INDEX_LEFT_EYE_LEFT_CORNER]
+        left_inner = landmarks[FACE_LANDMARK_INDEX_LEFT_EYE_INNER_CORNER]
+        right_inner = landmarks[FACE_LANDMARK_INDEX_RIGHT_EYE_INNER_CORNER]
+        right_outer = landmarks[FACE_LANDMARK_INDEX_RIGHT_EYE_RIGHT_CORNER]
+    except IndexError:
+        return None
+
+    left_eye_x = (left_outer.x + left_inner.x) / 2.0 * crop_width - offset_x
+    left_eye_y = (left_outer.y + left_inner.y) / 2.0 * crop_height - offset_y
+    right_eye_x = (right_outer.x + right_inner.x) / 2.0 * crop_width - offset_x
+    right_eye_y = (right_outer.y + right_inner.y) / 2.0 * crop_height - offset_y
+
+    return (left_eye_x, left_eye_y), (right_eye_x, right_eye_y)
+
+
+def align_face_by_eyes(face_crop_bgr, left_eye_xy, right_eye_xy):
+    """
+    对应文档 B.11：把人脸摆正——算出两眼连线相对水平线的夹角，绕图像中心反向旋转
+    这个角度，让双眼连线变成水平。
+
+    跟DeepFace自己内部(deepface/modules/detection.py的align_face)的做法是同一个
+    思路：只做"旋转对齐"，不做基于5点模板(双眼+鼻尖+嘴角)的整体仿射形变。选择
+    只旋转是因为够用——2026-07修的那次"同一人被识别成两人"的问题根源是完全没有
+    对齐(角度、位置都没摆正)，不是"旋转对齐不如仿射对齐精确"；换成自己实现之后
+    继续用同样力度的对齐，不引入新的准确性风险。
+
+    旋转之后画布尺寸跟输入一致(cv2.warpAffine不改变输出大小)，边角可能露出重复
+    填充的像素(BORDER_REPLICATE)，不影响SFace只关心中心人脸区域的embedding计算。
+
+    left_eye_xy/right_eye_xy: (x, y)像素坐标，相对face_crop_bgr自身坐标系
+    (即estimate_eye_centers_from_landmarks()传入正确offset_x/offset_y后的返回值)。
+    """
+    h, w = face_crop_bgr.shape[:2]
+    if h == 0 or w == 0:
+        return face_crop_bgr
+
+    dx = right_eye_xy[0] - left_eye_xy[0]
+    dy = right_eye_xy[1] - left_eye_xy[1]
+    if dx == 0 and dy == 0:
+        return face_crop_bgr
+    angle_deg = math.degrees(math.atan2(dy, dx))
+
+    center = (w / 2.0, h / 2.0)
+    rotation_matrix = cv2.getRotationMatrix2D(center, angle_deg, 1.0)
+    aligned = cv2.warpAffine(
+        face_crop_bgr, rotation_matrix, (w, h),
+        flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE,
+    )
+    return aligned
+
+
 def detect_candidate_face_bbox(frame, body_bbox, face_scout_landmarker):
     """
     对应B.2主用户选择：在某个候选人体框(body_bbox)的裁剪区域内跑一次性人脸检测，
@@ -409,21 +532,68 @@ def compute_candidate_face_area_ratio(frame, body_bbox, face_scout_landmarker, f
     return compute_area_ratio(face_bbox, frame_width, frame_height)
 
 
+def lookup_cached_face_area_ratio(cached_persons, bbox):
+    """
+    对应文档 B.2：CANDIDATE_FACE_SCOUT_INTERVAL_SECONDS降频优化配套函数。
+
+    在跳过真实侦察的帧里，不去跑face_scout_landmarker，而是用人体框IoU在"上一次
+    真实侦察"的结果缓存里找最匹配的记录，结转它的face_area_ratio。找不到足够接近
+    的匹配(比如这个人是这一轮才出现的新人，还没被真实侦察过)时返回0.0——这跟"侦察
+    了但没检测到脸"是同一个默认值，语义上一致，不会让调用方多写一层判断。
+
+    cached_persons: [{"bbox": (x1,y1,x2,y2), "face_area_ratio": float}, ...]，
+        来自上一次真实侦察帧收集的结果。
+    bbox: 这一帧这个候选人的人体框。
+
+    只做纯几何IoU比较，不跑任何模型推理，成本可以忽略不计。
+    """
+    best_ratio = 0.0
+    best_iou = IOU_MATCH_THRESHOLD
+    for cached in cached_persons:
+        iou = compute_iou(cached["bbox"], bbox)
+        if iou > best_iou:
+            best_iou = iou
+            best_ratio = cached["face_area_ratio"]
+    return best_ratio
+
+
+# HSEmotion(enet_b2_7)的输出标签是首字母大写的英文单词，且用"Happiness"/"Sadness"
+# 而不是项目taxonomy里的"happy"/"sad"，这里做一次固定映射，维持对decision_engine等
+# 下游消费者的接口不变(仍然是小写的angry/happy/sad/neutral/fear/disgust/surprise)。
+_HSEMOTION_LABEL_MAP = {
+    "Anger": "angry",
+    "Disgust": "disgust",
+    "Fear": "fear",
+    "Happiness": "happy",
+    "Neutral": "neutral",
+    "Sadness": "sad",
+    "Surprise": "surprise",
+}
+
+
 class EmotionRecognizer:
     """
     对应文档 B.6：表情识别 (angry/happy/sad/neutral/fear/disgust/surprise/unknown)。
-    - 不是每帧都跑DeepFace，按 EMOTION_INFER_INTERVAL_SECONDS 降频
+    2026-07更新：底层模型从DeepFace自带表情分类器换成HSEmotion(enet_b2_7)，原因/
+    选型见EMOTION_MODEL_NAME上面的注释——DeepFace那个模型是2018年的小CNN，FER2013
+    测试集准确率只有~57%左右，HSEmotion这类近两年的AffectNet训练模型明显更强。
+    - 不是每帧都跑推理，按 EMOTION_INFER_INTERVAL_SECONDS 降频
     - 在 EMOTION_SMOOTHING_WINDOW_SECONDS 窗口内做多数投票，避免逐帧输出抖动
     - 置信度低于阈值时输出 unknown，阈值接近逐类设置(见maybe_update()里的判断)：
       happy用EMOTION_CONFIDENCE_THRESHOLD_HAPPY=0.6，
       surprise用EMOTION_CONFIDENCE_THRESHOLD_SURPRISE=0.8，
-      sad/angry/fear/disgust用EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE=0.9(最谨慎)
+      sad/angry/fear/disgust用EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE=0.8(仍偏谨慎)
+      这套降频/平滑/阈值的工程结构是沿用之前DeepFace版本的，只是换了底层模型，
+      没有理由因为换模型就重新发明一遍。
     """
 
     def __init__(self):
         self.last_infer_time = 0.0
         self.vote_history = deque()   # [(timestamp, emotion_label), ...]
         self.current_emotion = "unknown"
+        # HSEmotionRecognizer构造时会加载ONNX模型(首次运行触发下载)，应该只构造
+        # 一次、整个运行期间复用，不要放进maybe_update()里每帧都新建一个实例。
+        self._hse = HSEmotionRecognizer(model_name=EMOTION_MODEL_NAME)
 
     def reset(self):
         """主用户身份发生变化时调用，避免上一个人的表情数据污染新人的判断"""
@@ -457,16 +627,13 @@ class EmotionRecognizer:
 
         label = "unknown"
         try:
-            results = DeepFace.analyze(
-                img_path=face_crop_bgr,
-                actions=["emotion"],
-                detector_backend="skip",   # 已经用mediapipe关键点裁好了，跳过DeepFace内部检测
-                enforce_detection=False,
-            )
-            result = results[0] if isinstance(results, list) else results
-            emotion_probs = result["emotion"]  # dict: {"angry": 12.3, "happy": 60.1, ...} 单位是百分比
-            dominant = max(emotion_probs, key=emotion_probs.get)
-            confidence = emotion_probs[dominant] / 100.0
+            # HSEmotion用ImageNet标准RGB均值/方差归一化(mean=[0.485,0.456,0.406]那组
+            # 标准RGB统计量)，模型是按RGB通道顺序训练的，这里跟B.5送mediapipe之前的
+            # 处理方式保持一致，显式转一次色彩空间，不依赖调用方传入的到底是BGR还是RGB。
+            face_crop_rgb = cv2.cvtColor(face_crop_bgr, cv2.COLOR_BGR2RGB)
+            raw_label, scores = self._hse.predict_emotions(face_crop_rgb, logits=False)
+            dominant = _HSEMOTION_LABEL_MAP.get(raw_label, "unknown")
+            confidence = float(np.max(scores))
             # 2026-07更新：阈值拆到接近逐类，不再是两档。
             if dominant == "happy":
                 threshold = EMOTION_CONFIDENCE_THRESHOLD_HAPPY
@@ -488,6 +655,174 @@ class EmotionRecognizer:
 
         self.current_emotion = self._majority_vote()
         return self.current_emotion
+
+
+# ---------- B.11 配置区(用户身份识别，可选功能) ----------
+# 是否启用/识别阈值/注册门槛等属于"用户库"范畴的配置都在 user_library.py 里，
+# 这里只放"B线自己多久跑一次embedding推理"这个降频节奏，跟B.6表情识别同一量级。
+FACE_ID_INFER_INTERVAL_SECONDS = user_library.RECOGNITION_INFER_INTERVAL_SECONDS
+
+
+class FaceIdentifier:
+    """
+    对应文档 B.11（可选）：给当前主用户算人脸embedding，去UserLibrary里比对
+    "是不是库里的老熟人"。是否真正生效完全由传入的UserLibrary.enabled决定——
+    禁用时maybe_update()直接返回None，不跑任何DeepFace推理，没有额外开销。
+
+    职责边界：这个类只负责"识别当前是谁"(降频跑embedding+比对)，不负责"要不要
+    注册新用户"——注册需要额外的"连续30s主用户+期间进过M2"门槛，这个决定权在
+    调用方(bombu_live_demo.py)手上，通过user_library.EnrollmentTracker判断后，
+    再调用UserLibrary.enroll()，不属于这个类的职责，保持跟EmotionRecognizer一样
+    "只算自己该算的信号，不替上层做决策"的分工方式。
+    """
+
+    def __init__(self, library):
+        self.library = library
+        self.last_infer_time = 0.0
+        self.recognized_user_id = None
+        self.last_embedding = None
+        self.last_face_crop = None
+        self.last_match_distance = None
+        # 2026-07新增："本轮主用户会话内身份是否已锁定"。见reset()和maybe_update()
+        # 末尾的详细说明——目的是解决"同一个人一直在场，但known01/known02这类标签
+        # 每隔一个推理周期就来回跳变"的问题。
+        self.identity_locked = False
+
+    def reset(self):
+        """
+        主用户身份(identity_version)变化时调用。
+
+        2026-07更新：不再清空recognized_user_id/last_embedding/last_face_crop。
+        原因：tracker.identity_version不只在"真的换了个人"时+1，主用户被短暂追丢
+        (小于LOST_TOLERANCE_SECONDS)之后重新捕获到同一个人时也会走
+        PrimaryUserTracker._reset_height_history()，同样+1(见该方法文档)——如果
+        这里跟着清空已经识别出的known标签，同一个人只是被摄像头短暂挡了一下脸/
+        晃了一下头，画面上的known标签就要重新等一轮推理间隔才能再显示出来，
+        观感上一直闪烁，体验很差。
+
+        已识别的身份应该"一直显示，直到真的证明换了人"，而不是"identity_version
+        一变就先抹掉再说"。"是否真的换了人"这件事交给maybe_update()下一次成功
+        推理+match()的结果自然纠正就够了。
+
+        这里只重置推理节流计时器，让identity_version变化后的下一帧立刻触发一次
+        重新推理(不用等满FACE_ID_INFER_INTERVAL_SECONDS)，尽快用新一帧画面确认
+        "是不是还是这个人"，比"无脑清空、再等一整个间隔"更快也更稳。
+
+        2026-07更新(会话内锁定)：额外把identity_locked清空成False，重新打开"允许
+        下一次成功推理的match()结果覆盖recognized_user_id"这扇门——identity_version
+        变化(不管是真的换人，还是短暂追丢重新捕获)都是仅有的、允许重新裁决身份的
+        时机；除此之外的整个会话期间，identity_locked=True会让maybe_update()忽略
+        每次新的match()结果，只保留第一次判定的身份，避免同一个人因为逐帧embedding
+        的正常噪声，在两个高度相似的库内条目之间来回跳变(见maybe_update()末尾的
+        详细说明)。
+        """
+        self.last_infer_time = 0.0
+        self.identity_locked = False
+
+    def maybe_update(self, face_crop_bgr, now, eye_points=None):
+        """
+        每帧调用一次。库未启用/face_crop_bgr为None时直接跳过，不产生开销。
+        返回当前识别到的user_id(未命中/还没到推理间隔时沿用上一次结果，初始为None)。
+
+        eye_points: 可选，(left_eye_xy, right_eye_xy)，是相对face_crop_bgr自身
+        坐标系的双眼中心像素坐标，由调用方从B.5已经算出的关键点里估算得到(见
+        estimate_eye_centers_from_landmarks())。
+
+        2026-07更新(第二版，降低卡顿)：优先复用B.5本来就在跑的mediapipe关键点，
+        自己用align_face_by_eyes()把脸摆正，然后detector_backend="skip"喂给
+        DeepFace——跳过它内部再跑一次centerface检测网络找双眼位置这一步，把每个
+        识别周期"两次模型推理(检测+embedding)"降成"一次(只有embedding)"。
+        注意：这跟第一版修复时踩过的"detector_backend='skip'导致同一人被识别成
+        两个用户"不是同一回事——那次的问题根源是"完全不对齐"(直接把没摆正的
+        矩形裁剪硬喂给模型)，不是"skip"这个参数本身有问题；只要在skip之前自己
+        做了对齐(哪怕只是简单的旋转对齐)，效果上跟当年改用centerface要解决的问题
+        是等价的，速度还更快，因为省掉了重复的人脸检测。
+
+        只有eye_points缺失时(极端情况下B.5这一帧没能提供关键点，理论上不应该
+        发生，因为face_crop_bgr本身就是从landmarks算出来的，这里只是防御性兜底)，
+        才退回到原来的做法：让DeepFace自己用RECOGNITION_DETECTOR_BACKEND
+        (centerface)重新检测+对齐，牺牲一些速度换稳妥。
+        """
+        if not self.library.enabled:
+            return None
+        if face_crop_bgr is None or face_crop_bgr.size == 0:
+            return self.recognized_user_id
+        if now - self.last_infer_time < FACE_ID_INFER_INTERVAL_SECONDS:
+            return self.recognized_user_id
+
+        self.last_infer_time = now
+
+        if eye_points is not None:
+            aligned_crop = align_face_by_eyes(face_crop_bgr, eye_points[0], eye_points[1])
+            represent_kwargs = dict(
+                img_path=aligned_crop,
+                model_name=user_library.RECOGNITION_MODEL_NAME,
+                detector_backend="skip",  # 已经自己对齐过了，不需要DeepFace再检测一次
+                enforce_detection=False,
+            )
+        else:
+            represent_kwargs = dict(
+                img_path=face_crop_bgr,
+                model_name=user_library.RECOGNITION_MODEL_NAME,
+                detector_backend=user_library.RECOGNITION_DETECTOR_BACKEND,
+                enforce_detection=False,  # 万一这个小裁剪图里检测器没找到脸，不抛异常、
+                                          # 退化成不对齐的效果，而不是整体崩溃
+            )
+
+        try:
+            results = DeepFace.represent(**represent_kwargs)
+            embedding = results[0]["embedding"]
+        except Exception as e:
+            # 2026-07：DeepFace的centerface检测后端有个已知bug——CenterFace.decode()
+            # 内部的boxes_np/lms_np只在"这一帧检测到至少一张脸"的分支里才会被赋值，
+            # 如果这一帧centerface自己的置信度阈值没有任何区域过关(常见于人脸角度/
+            # 清晰度不够理想的帧，尤其是我们喂给它的又是裁剪很紧凑的小图)，函数末尾
+            # 直接return这两个没被赋值过的局部变量，抛UnboundLocalError，不是真正的
+            # "出错"，语义上等价于"这一帧没识别出人脸"——跟enforce_detection=False
+            # 本来想要的"检测失败就优雅退化"是一个意思，只是这个bug绕过了DeepFace
+            # 自己的检测失败处理逻辑，直接崩到了这一层。这个bug只在走centerface的
+            # 兜底路径时才可能触发(eye_points缺失那种情况)，正常的skip路径不会碰到，
+            # 但保留这个判断不会有坏处。按"没检测到人脸"安静处理，不当成异常打印，
+            # 避免刷屏；真正意外的报错(不是这个已知bug)仍然打印，方便排查。
+            if "boxes_np" in str(e):
+                return self.recognized_user_id
+            print(f"人脸身份识别出错(跳过这一次): {e}")
+            return self.recognized_user_id
+
+        self.last_embedding = embedding
+        self.last_face_crop = face_crop_bgr.copy()
+
+        # 2026-07新增(会话内锁定)：如果本轮会话已经锁定过身份，这次推理算出的新
+        # embedding只更新last_embedding(供上层touch()/add_embedding_sample()用，
+        # 让库里这个用户的样本保持新鲜)，但不再用这次match()的结果覆盖
+        # recognized_user_id/last_match_distance。
+        #
+        # 原因：修复前，每次成功推理都无条件用最新match()结果覆盖
+        # recognized_user_id——如果同一个人在库里因为历史原因存在两份高度相似的
+        # embedding聚类(比如早期对齐bug导致同一人被重复注册成known01/known02，
+        # 详见README已知限制里"detector_backend='skip'导致同一人被识别成两个
+        # 用户"那条)，两个聚类跟这个人当前真实embedding的距离会非常接近，每次
+        # 推理谁更近一点点纯粹取决于这一帧的噪声，导致识别结果在known01/known02
+        # 之间来回跳变——即使从头到尾都是同一个人、主用户从未真正切换过。
+        #
+        # 现在的规则：本轮会话第一次成功匹配到某个user_id(非None)后就锁定，
+        # 后续推理不再改变显示结果，直到identity_version变化(reset()清空
+        # identity_locked)才重新打开裁决权——通常发生在真的换人，或者主用户
+        # 被短暂追丢又重新捕获的时候，两种情况都是合理的"重新确认一次身份"的
+        # 时机。代价：如果会话内第一次匹配恰好判断错误(比如库里确实存在同一人的
+        # 重复条目，第一次凑巧匹配到了"错的"那份)，会一直锁定在这个结果上，直到
+        # 下一次identity_version变化才有机会纠正——这也是为什么建议清理掉库里
+        # 因为早期bug产生的重复用户条目(用manage_user_library.py)，从根上减少
+        # 出现这种情况的概率，而不是只依赖锁定机制掩盖症状。
+        if self.identity_locked:
+            return self.recognized_user_id
+
+        user_id, distance = self.library.match(embedding)
+        self.last_match_distance = distance
+        self.recognized_user_id = user_id
+        if user_id is not None:
+            self.identity_locked = True
+        return self.recognized_user_id
 
 
 def rotation_vector_to_euler_angles(rotation_vector):
@@ -686,6 +1021,16 @@ class CameraOcclusionDetector:
     时就已经"白送"了一票，只需要另外1个信号误触发(比如肤色阈值被木门框/暖色墙面
     蹭到)就会跨过MIN_SIGNALS判定成遮挡——这正是实测中空房间被误判成cover_camera
     的根因。这个字段仍然会计算并保留在debug_info里，只是不参与投票。
+
+    2026-07更新：新增"人脸够格覆盖判定"——如果这一帧已经确认检测到一张够大的人脸
+    (由调用方传入primary_user_face_area_ratio，超过FACE_AREA_THRESHOLD)，直接
+    判定为未遮挡，不再看那3个间接图像信号。原因：skin_ratio/blur_variance这两个
+    信号本质是"猜"，人脸离镜头很近时天然肤色像素占比高、又容易因近焦失焦导致
+    Laplacian方差偏低——这跟"镜头被手挡住"在这两个统计信号上几乎无法区分，实测
+    中出现过正常近距离人脸被这两个信号联合误判成cover_camera的情况。但"镜头能
+    清晰识别出一张脸"本身就是比这3个间接信号更直接、更强的"镜头没被挡住"证据——
+    真被物体挡住镜头时，人脸检测器根本不可能在同一帧里稳定输出一个够大的人脸框，
+    这两件事在物理上互斥，没必要再让间接信号去否决直接证据。
     """
 
     def __init__(self):
@@ -694,9 +1039,12 @@ class CameraOcclusionDetector:
         self._baseline_frozen_since = None  # 基线开始被冻结(判定为遮挡)的时间点，
                                              # 用于OCCLUSION_BASELINE_MAX_STALE_SECONDS超时强制校准
 
-    def update(self, frame, person_present, now):
+    def update(self, frame, person_present, now, primary_user_face_area_ratio=0.0):
         """
         每帧调用一次。
+        primary_user_face_area_ratio: 这一帧主用户候选的人脸检测框占画面比例，
+            调用方从persons/primary_user里取(跟B.2主用户选择用的是同一个值)，
+            没有可用值时传0.0(等价于旧版行为，完全靠3个图像信号判定)。
         返回 (is_occluded_bool, debug_info_dict)
         """
         if not person_present:
@@ -719,7 +1067,8 @@ class CameraOcclusionDetector:
         if skin_ratio > OCCLUSION_SKIN_RATIO_THRESHOLD:
             signals_hit += 1
 
-        is_occluded = signals_hit >= OCCLUSION_MIN_SIGNALS
+        face_clearly_visible = primary_user_face_area_ratio > FACE_AREA_THRESHOLD
+        is_occluded = (not face_clearly_visible) and signals_hit >= OCCLUSION_MIN_SIGNALS
 
         # 基线更新：正常情况下只在没有遮挡时更新，避免遮挡期间的异常低亮度污染了
         # "正常"基线。但如果一直被判定为遮挡(不管是真遮挡还是误判)超过
@@ -744,6 +1093,7 @@ class CameraOcclusionDetector:
             "blur_variance": blur_variance,
             "skin_ratio": skin_ratio,
             "signals_hit": signals_hit,
+            "face_clearly_visible": face_clearly_visible,  # 命中时直接否决遮挡判定，见类文档
             "detection_fail_streak": self.detection_fail_streak,  # 仅供调试参考，不参与投票
         }
         return is_occluded, debug_info
@@ -765,6 +1115,10 @@ class HandGestureRecognizer:
 
     最终输出结果用短窗口多数投票平滑，跟B.6/B.7/B.8一致的做法，避免单帧误判导致标签
     来回跳变。
+
+    2026-07更新：跟B.6表情识别一样按HAND_GESTURE_INFER_INTERVAL_SECONDS降频，不再
+    每帧都跑一次GestureRecognizer推理——静态手势(比如张开手掌)本来就是持续几百毫秒
+    以上才有意义的信号，不需要逐帧确认，降频不影响识别效果，见该常量上面的说明。
     """
 
     def __init__(self, recognizer):
@@ -772,12 +1126,14 @@ class HandGestureRecognizer:
         self.vote_history = deque()  # [(timestamp, label), ...]
         self.current_gesture = "none"
         self.current_score = 0.0
+        self.last_infer_time = 0.0
 
     def reset(self):
         """主用户身份变化时调用，避免上一个人的手势数据污染新人的判断"""
         self.vote_history.clear()
         self.current_gesture = "none"
         self.current_score = 0.0
+        self.last_infer_time = 0.0
 
     def _majority_label(self):
         if not self.vote_history:
@@ -794,24 +1150,40 @@ class HandGestureRecognizer:
     def update(self, cropped_bgr, now, timestamp_ms):
         """
         每帧调用一次。cropped_bgr为None(或空)代表这一帧没有可用画面(比如没有主用户/
-        摄像头被遮挡)，直接产生一个"none"样本，不跳过、不报错。
+        摄像头被遮挡)，直接产生一个"none"样本，不跳过、不报错(这个分支不受推理降频
+        影响——没有画面本来就不需要跑模型，是两件独立的事)。
         返回 (手势标签, 这一帧原始识别的置信度分数——注意是"这一帧"的原始分数，不是
-        平滑后标签对应的分数，仅供调试参考)。
+        平滑后标签对应的分数，仅供调试参考；还没到推理间隔时是上一次真实推理的分数，
+        不是这一帧的)。
         """
+        if cropped_bgr is None or cropped_bgr.size == 0:
+            raw_label = "none"
+            self.current_score = 0.0
+            self.vote_history.append((now, raw_label))
+            self._trim(now)
+            self.current_gesture = self._majority_label()
+            return self.current_gesture, self.current_score
+
+        if now - self.last_infer_time < HAND_GESTURE_INFER_INTERVAL_SECONDS:
+            # 还没到推理间隔：不跑模型、不产生新的投票样本，直接沿用上一次的平滑结果
+            # (跟EmotionRecognizer.maybe_update()降频时的做法一致)。
+            return self.current_gesture, self.current_score
+
+        self.last_infer_time = now
+
         raw_label = "none"
         raw_score = 0.0
 
-        if cropped_bgr is not None and cropped_bgr.size > 0:
-            rgb_cropped = cv2.cvtColor(cropped_bgr, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_cropped)
-            result = self._recognizer.recognize_for_video(mp_image, timestamp_ms)
+        rgb_cropped = cv2.cvtColor(cropped_bgr, cv2.COLOR_BGR2RGB)
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_cropped)
+        result = self._recognizer.recognize_for_video(mp_image, timestamp_ms)
 
-            if result.gestures:
-                # num_hands=1，只会有一只手的识别结果
-                top_category = result.gestures[0][0]
-                raw_score = top_category.score
-                if raw_score >= HAND_GESTURE_MIN_SCORE:
-                    raw_label = HAND_GESTURE_CATEGORY_MAP.get(top_category.category_name, "none")
+        if result.gestures:
+            # num_hands=1，只会有一只手的识别结果
+            top_category = result.gestures[0][0]
+            raw_score = top_category.score
+            if raw_score >= HAND_GESTURE_MIN_SCORE:
+                raw_label = HAND_GESTURE_CATEGORY_MAP.get(top_category.category_name, "none")
 
         self.current_score = raw_score
         self.vote_history.append((now, raw_label))
@@ -1132,7 +1504,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         timestamp_ms = max(raw_timestamp_ms, last_timestamp_ms + 1)
         last_timestamp_ms = timestamp_ms
 
-        results = model(frame, classes=[0], conf=CONF_THRESHOLD, verbose=False)
+        results = model(frame, classes=[0], conf=CONF_THRESHOLD, verbose=False, imgsz=YOLO_INFERENCE_IMGSZ)
 
         persons = []
         for box in results[0].boxes:
@@ -1167,8 +1539,13 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         # ---------- B.8 遮挡摄像头检测：全画面上跑，独立于primary_user是否存在 ----------
         # (遮挡整个镜头时，人体检测本身也会失效，不能依赖裁剪区域，必须看全画面)
+        # 2026-07更新：把primary_user_face_area_ratio传进去，供occlusion_detector做
+        # "已经看到够格的人脸就直接判定非遮挡"的覆盖判定，见CameraOcclusionDetector类文档。
         person_present = len(persons) > 0
-        is_occluded, occlusion_debug = occlusion_detector.update(frame, person_present, now)
+        primary_user_face_area_ratio = primary_user.get("face_area_ratio", 0.0) if primary_user is not None else 0.0
+        is_occluded, occlusion_debug = occlusion_detector.update(
+            frame, person_present, now, primary_user_face_area_ratio
+        )
 
         # 主用户身份变化时(换了个人)，情绪识别/对视检测/手势检测的历史投票都要清空，
         # 不然会把两个人的表情/朝向/动作数据混在一起判断
@@ -1192,7 +1569,11 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             cropped_bgr, landmarks = detect_face_landmarks(
                 frame, crop_box, face_landmarker, timestamp_ms
             )
-            cropped_display = cropped_bgr
+            # 2026-07修复(重要)：cropped_display必须是cropped_bgr的副本，不能是同一个
+            # numpy数组引用，原因见bombu_live_demo.py同一处修复的详细说明——不做.copy()
+            # 会导致draw_face_landmarks_manual()画的绿色关键点被烧进face_only_crop里，
+            # 污染emotion/identity模型的输入。
+            cropped_display = cropped_bgr.copy()
 
             if landmarks is not None:
                 face_detected = True
@@ -1225,8 +1606,10 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 gesture = "cover_camera"  # 遮挡优先级最高，手型判断没有意义了
                 hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
             else:
+                # 2026-07修复：喂给手势识别模型的应该是没被画点/画线污染的cropped_bgr，
+                # 不是画了debug标记的cropped_display，理由同上。
                 hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(
-                    cropped_display, now, timestamp_ms
+                    cropped_bgr, now, timestamp_ms
                 )
         else:
             # 没有主用户时，遮挡判断依然要跑(全画面已经在上面跑过了)

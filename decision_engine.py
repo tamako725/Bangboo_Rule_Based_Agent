@@ -202,18 +202,23 @@ STIMULUS_CEILINGS = {
 
     # 语音情绪(线路C)与表情识别(线路B)各自独立触发(两路同时判断出同类情绪时，两个刺激
     # 类型分别饱和，效果叠加，跟旧版"两路独立贡献"的语义一致)。neutral/unknown不产生贡献。
-    "emotion:speech:happy": (22.0, 0.0, 0.0),
-    "emotion:speech:surprise": (22.0, 0.0, 0.0),
-    "emotion:speech:sad": (-16.0, 0.0, 0.0),
-    "emotion:speech:angry": (16.0, 22.0, 0.0),
-    "emotion:speech:fear": (0.0, 28.0, 0.0),
-    "emotion:speech:disgust": (0.0, 28.0, 0.0),
+    # 2026-07更新：语音情绪(emotion:speech:*)全部归零，不再影响EUI——SenseVoice自带的
+    # 情绪标签是"白捡的"、没有像B线表情识别那样过一道置信度阈值把关(见line_c_dev.py
+    # C.2配置区说明)，可靠性没有独立验证过；按要求先整体关闭这条贡献路径，只保留
+    # emotion:face:*(表情识别)继续生效。这几行故意保留(而不是直接删掉stimulus触发
+    # 逻辑)，方便以后想恢复时只改这几个数字，不用再去改update()里的触发代码。
+    "emotion:speech:happy": (0.0, 0.0, 0.0),
+    "emotion:speech:surprise": (0.0, 0.0, 0.0),
+    "emotion:speech:sad": (0.0, 0.0, 0.0),
+    "emotion:speech:angry": (0.0, 0.0, 0.0),
+    "emotion:speech:fear": (0.0, 0.0, 0.0),
+    "emotion:speech:disgust": (0.0, 0.0, 0.0),
     "emotion:face:happy": (22.0, 0.0, 0.0),
-    "emotion:face:surprise": (22.0, 0.0, 0.0),
+    "emotion:face:surprise": (0.0, 0.0, 16.0),  # 2026-07更新：不再改变E/U，只改变I(原22/0/0 -> 0/0/16)
     "emotion:face:sad": (-16.0, 0.0, 0.0),
     "emotion:face:angry": (0.0, 20.0, 0.0),  # 2026-07更新：不再改变E，只改变U(原16/22 -> 0/20)
-    "emotion:face:fear": (0.0, 28.0, 0.0),
-    "emotion:face:disgust": (0.0, 28.0, 0.0),
+    "emotion:face:fear": (0.0, 20.0, 0.0),  # 2026-07更新：U幅度调小(原28 -> 20)
+    "emotion:face:disgust": (0.0, 20.0, -8.0),  # 2026-07更新：U幅度调小(原28 -> 20)，新增I-8
 
     # D.3物理状态刚变化的那一下"冲击感"(跟氛围层的AMBIENT_*_HOLD分开：这里是"刚发生"
     # 的一次性跳变，AMBIENT_*_HOLD是"持续处于该状态"的慢速氛围)。fall_detected不走

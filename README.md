@@ -1,6 +1,6 @@
 # 邦布（Bombo）感知与决策系统
 
-版本：`0.2.1`（见 [VERSION](VERSION)，开发中，未做正式发布）
+版本：`0.2.2`（见 [VERSION](VERSION)，开发中，未做正式发布）
 
 邦布机器人头部的感知-决策系统：通过摄像头、麦克风、触觉/IMU 传感器采集环境与用户信号，
 经规则引擎输出机器人的行为通道（M）与情绪化连续状态（E/U/I），驱动上层动作表现（表情、
@@ -10,7 +10,7 @@
 
 | 线路 | 文件 | 职责 |
 | --- | --- | --- |
-| B（视觉） | [line_b_dev.py](line_b_dev.py) | 人体检测、主用户追踪（2026-07起按人脸检测框占画面比例判定，而不是人体检测框）、接近/离开、人脸表情、对视、手势 |
+| B（视觉） | [line_b_dev.py](line_b_dev.py) | 人体检测、主用户追踪（2026-07起按人脸检测框占画面比例判定，而不是人体检测框）、接近/离开、人脸表情、对视、手势、可选的用户身份识别（[user_library.py](user_library.py)，见下） |
 | C（听觉） | [line_c_dev.py](line_c_dev.py) | 语音起止检测(VAD)、ASR、语音情绪、关键词、巨响/节拍、语义意图分类 |
 | D（触觉/姿态） | [line_d_dev.py](line_d_dev.py) | 触觉模式识别（单击/连拍/长按）、IMU 姿态与跌落/搬动检测 |
 | E（决策） | [decision_engine.py](decision_engine.py) | 汇总 B/C/D 输出，规则化决策出行为通道 M 与 E/U/I 连续状态 |
@@ -32,6 +32,8 @@ bombo-vision/
 ├── line_d_dev.py                # 线路D：触觉/姿态感知（单独可运行，需要硬件）
 ├── decision_engine.py           # 线路E：规则决策引擎（被其他文件import，不单独运行）
 ├── decision_engine_legacy.py    # 线路E旧版实现备份（2026-07 EUIEngine重构前，仅供参考，不再被其他文件import）
+├── user_library.py              # B.11（可选）：20人用户身份库，人脸识别+自动注册+LRU淘汰，见下方说明
+├── manage_user_library.py       # 命令行小工具：列出/删除已注册用户（--list / --remove known01），见下方说明
 ├── audio_process_worker.py      # C线子进程worker（由bombu_live_demo.py自动拉起）
 ├── imu_touch_process_worker.py  # D线子进程worker（由bombu_live_demo.py自动拉起）
 ├── predownload_models.py        # 一次性预下载C线用到的大模型
@@ -39,8 +41,14 @@ bombo-vision/
 ├── test_decision_engine.py      # 决策引擎回归测试（trace式，人工看输出）
 ├── test_c5_integration.py       # C.5语义意图+决策引擎联调测试（assert式）
 ├── test_eui_habituation.py      # EUIEngine"刺激-习惯化-饱和"机制验证（trace式，人工看输出）
-├── test_primary_user_tracker.py # B.2主用户选择/延续/挑战逻辑回归测试（assert式，不需要摄像头/mediapipe）
+├── test_primary_user_tracker.py # B.2主用户选择/延续/挑战逻辑+候选侦察降频结转回归测试（assert式，不需要摄像头/mediapipe）
+├── test_hand_gesture_recognizer.py # B.9手势识别降频/阈值/平滑/reset()回归测试（assert式，给GestureRecognizer打桩）
+├── test_crop_isolation_regression.py # cropped_display/cropped_bgr隔离回归测试（防止debug画点污染模型输入，源码静态检查+numpy语义验证）
 ├── test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则的时序逻辑回归（assert式）
+├── test_user_library.py         # B.11用户库匹配/LRU淘汰/注册门槛回归测试（assert式，不需要摄像头/deepface）
+├── test_emotion_recognizer.py   # B.6表情识别标签映射/阈值/平滑回归测试（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
+├── test_occlusion_detector.py   # B.8遮挡检测"人脸够格覆盖判定"回归测试（assert式，合成图像，不需要摄像头）
+├── test_face_identifier.py      # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归测试（assert式，给DeepFace打桩控制返回值）
 ├── VERSION                       # 当前版本号
 ├── yolov8n.pt / face_landmarker.task
 │                                 # 视觉模型文件，首次运行自动下载并缓存（已.gitignore）
@@ -77,7 +85,7 @@ python3.11 -m venv venv
 source venv/bin/activate   # Windows: venv\Scripts\activate
 
 # 线路B（视觉）
-pip install ultralytics opencv-python mediapipe deepface tf-keras numpy
+pip install ultralytics opencv-python mediapipe deepface tf-keras hsemotion-onnx numpy
 
 # 线路C（听觉）
 pip install sounddevice numpy silero-vad torch funasr librosa
@@ -104,8 +112,12 @@ fork-after-thread 崩溃（`mutex lock failed`，直接 abort 整个进程）。
 
 另外，`line_b_dev.py` 首次运行会自动从 `storage.googleapis.com` 下载
 `face_landmarker.task`、`gesture_recognizer.task`（需要能访问外网），`ultralytics` 会自动下载
-`yolov8n.pt`，DeepFace 首次运行也会自动下载其表情识别模型权重。均只需联网下载一次，之后走本地
-缓存（这几个模型文件已在 `.gitignore` 中排除，不会被提交）。
+`yolov8n.pt`，DeepFace 首次运行会自动下载其人脸识别模型权重（B.11用户库用）。均只需联网
+下载一次，之后走本地缓存（这几个模型文件已在 `.gitignore` 中排除，不会被提交）。
+
+B.6表情识别用的HSEmotion（`enet_b2_7`模型）首次运行会自动下载ONNX权重到
+`~/.hsemotion/`（用户主目录下，不在项目目录里，不需要额外`.gitignore`），同样只需
+联网下载一次。
 
 ---
 
@@ -200,17 +212,76 @@ result = engine.update(
 > `M3`（接触反馈：D.2手指触摸 或 D.3判定为被抱起/搬动/晃动） > `M2`（直接互动：主用户+
 关键词/指令/手势/对视+说话） > `M1`（环境探索：有人接近/检测到节拍） > `M4`（空闲/待机）。
 
+### 3.5 用户库（B.11，可选）
+
+`user_library.py` 维护一个最多20人的用户身份库，让机器人识别"这次交互的是不是库里的
+老熟人"。只在 `bombu_live_demo.py`（完整链路联调，需要 `decision_engine` 提供的M通道）
+里生效，单独跑 `line_b_dev.py` 时不会触发注册/淘汰逻辑。
+
+- **总开关**：`user_library.FACE_ID_ENABLED`（默认`True`），设为`False`即可完全禁用，
+  不跑任何DeepFace推理、不产生任何磁盘IO，B线其余逻辑不受影响。
+- **自动注册门槛**：某个人成为主用户（`primary_user`）后连续满
+  `ENROLLMENT_MIN_PRIMARY_SECONDS`（30秒），且这期间`decision_engine`至少进入过一次
+  `M2`（直接互动）状态，才会被自动拍照+注册进库——单纯被摄像头扫到/路过、或刚成为
+  主用户但机器人还没判定为在互动，都不会触发注册。已经在库里的用户不受这个门槛限制，
+  只要人脸匹配上就立刻算"识别到"。
+- **LRU淘汰**：库满20人后再注册新用户，会淘汰`last_interaction_at`最久远的一个；这个
+  时间戳只在`decision_engine`判定为`M2`时才更新，不是随便检测到人脸就更新，避免路人
+  多待几秒就把真正的成员挤出库外。
+- **存储**：`user_library/index.json`（embedding+时间戳等元数据）+
+  `user_library/photos/`（每个用户的注册照片），规模小，未引入数据库。
+- **展示标签**：每个用户按注册顺序分配一个1~20的槽位号，画面上显示为
+  `known01`~`known20`（叠加在主用户检测框左上角"primary_user"文字后面），不直接显示
+  内部`user_id`。淘汰/删除用户腾出的槽位号会被下一个新用户复用，不会一直往后递增。
+- **会话内身份锁定(2026-07新增)**：同一个主用户会话(`tracker.identity_version`不变)
+  期间，`FaceIdentifier`只在第一次成功匹配到某个`user_id`时裁决一次身份，之后就锁定
+  显示这个结果，不会再被后续每个推理周期的新`match()`结果覆盖——避免同一个人因为
+  逐帧embedding的正常噪声，在两个高度相似的库内条目之间来回跳变(比如同一个人被
+  早期对齐bug重复注册成known01/known02，这两份embedding距当前脸都很近，每帧谁更近
+  一点纯属噪声)。只有identity_version变化(真的换人，或者被短暂追丢重新捕获)才会
+  重新打开一次裁决机会。**代价**：如果会话内第一次匹配恰好判断错误，会一直锁定在
+  错的结果上直到下一次identity_version变化——这也是为什么建议先用下面的管理工具
+  把库里因为历史bug产生的重复用户条目清理掉，从根上减少这种情况，而不是只依赖锁定
+  机制掩盖症状。
+- **人工删除出口**：`UserLibrary.remove_user(user_id)`，不依赖LRU随时可调用；实际
+  使用请用下面的`manage_user_library.py`命令行工具，不需要自己写代码调用。
+
+**管理已注册用户**：`manage_user_library.py`是一个独立的命令行小工具，不需要启动
+完整pipeline/摄像头，直接读写`user_library/index.json`：
+
+```bash
+python manage_user_library.py                    # 列出所有已注册用户(默认动作)
+python manage_user_library.py --remove known01   # 删除known01(接受known01这类标签，也接受原始user_id)
+python manage_user_library.py --remove known01 --yes  # 跳过二次确认提示
+```
+
+删除会连同用户的照片文件一起删掉，且不可逆，默认会要求输入`yes`二次确认。这个工具
+显式以`enabled=True`打开库，不受主程序里`FACE_ID_ENABLED`运行时开关状态影响。
+
+**可靠性如实说明**：人脸识别用DeepFace的SFace模型算embedding，20人闭集比对，在普通
+USB摄像头/家用光照条件下能做到"猜出大概是谁"这类个性化互动体验，但达不到门禁/支付
+级别的准确率——双胞胎/近亲长相相似、戴口罩/墨镜、逆光、大侧脸角度都可能识别错，
+`RECOGNITION_MATCH_THRESHOLD`也还是DeepFace官方默认值，未用真实数据重新校准。不要把
+这套机制当成安全认证用；自动拍照涉及生物识别敏感信息，请只在明确告知/获得同意的场景
+下启用。
+
 ### 4. 运行测试
 
 ```bash
 python test_decision_engine.py    # 决策引擎状态转移/EUI迟滞回归（trace式，人工核对打印内容）
 python test_c5_integration.py     # C.5语义意图+COMMAND_STOP+M3联调（assert式，失败会抛异常）
 python test_eui_habituation.py    # EUIEngine"刺激-习惯化-饱和"机制验证（trace式，人工核对打印内容）
-python test_primary_user_tracker.py  # B.2主用户选择/延续/挑战逻辑回归（assert式，会给mediapipe/ultralytics/deepface打桩，不需要真的装这些重依赖）
+python test_primary_user_tracker.py  # B.2主用户选择/延续/挑战逻辑+候选侦察降频结转回归（assert式，会给mediapipe/ultralytics/deepface打桩，不需要真的装这些重依赖）
+python test_hand_gesture_recognizer.py # B.9手势识别降频/阈值/平滑/reset()回归（assert式，给GestureRecognizer打桩）
+python test_crop_isolation_regression.py # cropped_display/cropped_bgr隔离回归（防止debug画点污染模型输入，源码静态检查+numpy语义验证）
 python test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则回归，含ASR延迟场景（assert式）
+python test_user_library.py       # B.11用户库匹配/LRU淘汰/30s+M2注册门槛回归（assert式，只依赖cv2/numpy）
+python test_emotion_recognizer.py # B.6表情识别标签映射/逐类阈值/多数投票平滑回归（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
+python test_occlusion_detector.py # B.8遮挡检测"看到够格的人脸就否决遮挡判定"回归（assert式，合成图像，不需要摄像头）
+python test_face_identifier.py    # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归（assert式，给DeepFace打桩控制返回值/调用次数）
 ```
 
-五者都是手写脚本（不依赖 pytest/unittest），直接用 `python <file>.py` 运行即可。
+九者都是手写脚本（不依赖 pytest/unittest），直接用 `python <file>.py` 运行即可。
 
 ### 5. 硬件相关辅助脚本
 
@@ -257,8 +328,156 @@ M行为通道/动作编码，不直接驱动舵机，动作表现层需要自行
   具体是挥手还是伸手，decision_engine里这两者本来就走同一条强信号路径，语义上没有损失。
 - **决策引擎 `_intent_delta()` / `_physical_state_delta()`** 里的EUI贡献数值均为占位版本，
   未经实测校准；E/U/I的迟滞阈值也是按经验反推的起点值。
-
-以上均不阻塞整体pipeline联调，后续按需单独校准。各文件顶部docstring有更详细的逐项说明。
+- **B.6表情识别（HSEmotion）的色彩空间假设未实测验证**：`EmotionRecognizer.maybe_update()`
+  在送进HSEmotion之前显式做了一次BGR→RGB转换（基于HSEmotion的归一化均值/方差是标准
+  ImageNet RGB统计量这一判断推出来的），但没有拿真实摄像头画面实测对比过"转/不转"两种
+  情况下的识别效果差异，如果发现表情识别效果反常，这是第一个该排查的点。另外换模型后
+  沿用的降频/多数投票/逐类阈值这套参数是基于旧DeepFace模型时期的经验值，没有针对
+  HSEmotion重新调过，实际置信度分布可能不一样，阈值需要之后用真实数据重新校准。
+- **B.8遮挡检测的"人脸够格覆盖判定"**：2026-07新增——如果这一帧已经确认检测到一张够大
+  的人脸(`primary_user_face_area_ratio`超过`FACE_AREA_THRESHOLD`)，直接判定为未遮挡，
+  不再看`skin_ratio`/`blur_variance`这两个信号。原因是实测中出现过近距离真实人脸(肤色
+  占比天然高、又容易近焦失焦)被这两个间接信号联合误判成`cover_camera`的情况，见
+  `CameraOcclusionDetector`类文档。这个覆盖判定只解决"有清晰人脸时被误判"这一类场景，
+  `skin_ratio=0.6`/`blur_variance=50.0`这两个阈值本身仍然是占位值，没有人脸时的误判
+  （比如空房间某些暖色墙面）没有变化，仍待用真实数据校准。
+- **B.11 known标签的"粘滞"策略是有意选择、非零代价**：`FaceIdentifier.reset()`在
+  `identity_version`变化时不再清空`recognized_user_id`，只重置推理节流计时器强制立刻
+  重新推理——这是因为`identity_version`不只在真的换人时才变化，主用户被短暂追丢
+  (<`LOST_TOLERANCE_SECONDS`)后重新捕获到同一个人也会变化，之前的实现会导致known标签
+  在这种场景下反复闪烁消失。代价是：如果这一刻真的换成了另一个人，画面上可能会有最长
+  `RECOGNITION_INFER_INTERVAL_SECONDS`（约1秒）的窗口期显示的还是上一个人的known标签，
+  直到下一次推理把它纠正过来——这是按需求明确选择的取舍（连续性优先于换人瞬间的
+  即时正确性），不是遗漏。
+- **【重要/破坏性修复】B.11人脸识别曾经把同一个人识别成两个不同用户**：根因是
+  `FaceIdentifier.maybe_update()`调用`DeepFace.represent()`时用了
+  `detector_backend="skip"`——SFace这类识别模型依赖"按双眼位置对齐"过的输入才能
+  稳定出embedding，`skip`会让DeepFace完全跳过检测和对齐，直接把我们自己框的矩形
+  裁剪区域(双眼没有被摆正)硬喂给模型。实测中同一个人被连续注册成`known01`和
+  `known03`两个不同用户，两者embedding的余弦距离高达0.83~0.93，远超
+  `RECOGNITION_MATCH_THRESHOLD`=0.593。
+  第一版修复改成`detector_backend="opencv"`，但实测又发现新坑：DeepFace的opencv
+  检测器依赖opencv-python自带的Haar cascade数据文件
+  (`cv2/data/haarcascade_frontalface_default.xml`)，这个文件在部分opencv-python
+  安装方式下会缺失(比如混装了`opencv-python-headless`)，缺失时`represent()`每次
+  都抛异常、被静默兜住，人脸识别功能整体失效但不报崩溃，很隐蔽。
+  第二版改成`detector_backend="mediapipe"`，不依赖任何opencv自带数据文件，但实测
+  又踩了新坑：DeepFace的mediapipe检测器用的是旧版"Solutions" API
+  (`mp.solutions.face_detection`)，这个项目装的mediapipe版本没有导出`mp.solutions`
+  (项目其余地方用的都是新版Tasks API)，报`module 'mediapipe' has no attribute
+  'solutions'`，同样是"某个检测后端依赖了当前环境里缺失的可选组件"这类问题。
+  第三版改成`detector_backend="centerface"`（见`user_library.RECOGNITION_DETECTOR_BACKEND`）：
+  DeepFace自带的一个很小的独立ONNX人脸检测模型，只依赖`cv2.dnn`(opencv编译进主库的
+  核心DNN推理模块，不是像Haar cascade那样容易缺失的可选数据文件)，不依赖mediapipe
+  的任何API、也不依赖ultralytics特定版本(yolov8n-face这个选项对ultralytics版本有
+  硬性要求、权重还挂在Google Drive上，直接下载容易遇到确认页面/限流问题，权衡后
+  没选)。权重文件从GitHub直接下载，比其他检测器都小，目前是踩坑最少的选择。
+  **这是破坏性变更**：在这次修复之前注册的用户，embedding是用未对齐的方式算出来的，
+  跟修复后的新embedding不是同一套分布，不能指望它们还能正常互相匹配。升级到这版
+  代码后，建议直接清空`user_library/`目录（删掉`index.json`和`photos/`）重新采集，
+  不要指望旧数据能继续用。
+- **DeepFace centerface检测后端的已知bug，已在代码里绕开**：`CenterFace.decode()`
+  内部的`boxes_np`/`lms_np`只在"这一帧检测到至少一张脸"的分支里才会被赋值，如果
+  某一帧centerface自己的置信度阈值(默认0.35)没有任何区域过关，函数末尾直接
+  `return`这两个未赋值的局部变量，抛`UnboundLocalError`——这是DeepFace自己代码的
+  bug，不是环境问题，`enforce_detection=False`本来想要的"检测失败就优雅退化"被这个
+  bug绕过去了。`FaceIdentifier.maybe_update()`里已经识别这个特定报错(判断异常信息
+  里有没有`"boxes_np"`)并安静吞掉，不当异常打印、也不影响后续识别，等价于"这一帧
+  没找到脸，跳过"。
+- **B.11识别推理频率：1Hz→2Hz(临时缓解卡顿)→1Hz(自对齐方案验证有效后改回)**：
+  最初1Hz频率下，人脸身份识别每周期要跑"centerface检测+SFace embedding"两次
+  模型推理，且整条B线都跑在主线程/视频渲染同一个循环里(不像C/D线是独立进程)，
+  实测导致画面明显卡顿，一度把`RECOGNITION_INFER_INTERVAL_SECONDS`调到2.0秒
+  临时缓解。后来定位到卡顿的根因其实是"重复跑了两次模型推理"(见下面"改用自己
+  对齐+skip"那条)，改成每周期只需一次推理后，画面流畅度明显改善，于是把间隔
+  改回1.0秒，换取更快的身份确认速度。另外仍保留了"人脸占比太小(离得远/侧脸)时
+  不触发这次推理"的门槛(复用`MIN_FACE_AREA_RATIO_FOR_ENROLLMENT`)，减少大概率
+  失败的尝试。如果之后又出现卡顿，`RECOGNITION_INFER_INTERVAL_SECONDS`是第一个
+  可以往回调大的地方——已识别身份是"粘滞"的，不会因为确认慢一点就从画面上消失。
+- **B.11改用自己对齐+`detector_backend="skip"`，省掉重复的人脸检测(第四版，
+  降低卡顿)**：上面两版把detector_backend从`"skip"`换成`"opencv"`/`"mediapipe"`/
+  `"centerface"`，本质代价是"每个识别周期从一次模型推理(embedding)变成两次
+  (检测+embedding)"，这才是本节最开始那条"画面变卡顿"记录的真正根源，只是
+  当时误以为是频率问题。既然B.5(`line_b_dev.py`的`face_landmarker`)本来每帧
+  就已经在算人脸关键点(供B.6/B.7使用)，没必要再让DeepFace内部单独跑一次
+  centerface重新找双眼位置——现在`FaceIdentifier.maybe_update()`会复用这份
+  landmarks(通过新增的`estimate_eye_centers_from_landmarks()`估算双眼中心，
+  见`FACE_LANDMARK_INDEX_LEFT_EYE_INNER_CORNER`/`_RIGHT_EYE_INNER_CORNER`)，
+  自己用`align_face_by_eyes()`做旋转对齐(思路跟DeepFace内部的`align_face`
+  一致：算出双眼连线角度，反向旋转整张裁剪图，只做旋转、不做5点仿射形变)，
+  对齐后直接传`detector_backend="skip"`，把"两次模型推理"降回"一次"。
+  **这不是走回第一版的老路**：第一版`"skip"`的问题根源是完全不对齐(直接拿
+  没摆正的矩形裁剪硬喂给SFace)，不是`"skip"`这个参数本身有问题；现在在
+  skip之前先自己对齐，效果上等价于当年改用真实检测器要解决的问题，速度还
+  更快。只有极端情况下调用方没能提供双眼关键点(理论上不应该发生，因为
+  裁剪本身就是从landmarks算出来的，纯防御性兜底)，才会退回`centerface`
+  重新检测+对齐——`RECOGNITION_DETECTOR_BACKEND`这个配置现在只在兜底路径上
+  还有意义。**如果这版效果不理想(比如自己实现的旋转对齐不如DeepFace内部
+  检测器精确，导致匹配变得不稳定)，回退方式很简单**：把
+  `bombu_live_demo.py`里传给`face_identifier.maybe_update()`的
+  `eye_points`参数去掉(或者恒传`None`)，就会自动、无痛地退回上一版"每次都用
+  centerface检测+对齐"的行为，不需要改`FaceIdentifier`内部逻辑。
+- **B.11识别间隔用户实测确认自对齐方案有效后，从2.0秒改回1.0秒**：上面"改用
+  自己对齐+skip"生效后画面流畅度明显改善，用户实机验证后要求把识别频率调快，
+  换取更快的身份确认速度。如果之后又出现卡顿，`RECOGNITION_INFER_INTERVAL_
+  SECONDS`是第一个可以往回调大的地方。
+- **边缘设备(Jetson Orin NX/Nano、树莓派5等)性能优化第一批：YOLO降分辨率+
+  B.2/B.9降频**：
+  1. `YOLO_INFERENCE_IMGSZ=416`(原来是ultralytics默认的640)——YOLO是B线
+     "每帧必跑"的三个模型之一，且是其中唯一对整张画面做全分辨率推理的，640→416
+     能明显降低这部分开销；这个项目场景是近距离人机交互，不依赖检测画面远处的
+     小个体，416下的精度损失基本不影响实际效果。
+  2. `CANDIDATE_FACE_SCOUT_INTERVAL_SECONDS=0.2`(约5Hz)——B.2候选人脸侦察
+     原来对画面里每一个候选人都每帧跑一次mediapipe人脸关键点检测，人越多开销
+     越大。**这里不能简单粗暴降频**：如果跳过侦察的帧把候选人的`face_area_
+     ratio`当成0.0，会导致`PrimaryUserTracker.update()`里"这一帧没有任何
+     候选人够格"，从而把换主用户用的挑战计时器(`switch_candidate_since`)
+     重置归零——实测验证过这会实质性破坏"持续挑战`SWITCH_HYSTERESIS_SECONDS`
+     秒后换人"这个功能，不是简单的精度损失。修复方式是新增
+     `lookup_cached_face_area_ratio()`：跳过的帧不置0，而是用人体框IoU找
+     上一次真实侦察的结果结转过来，保持`candidates`列表在降频间隔内稳定，
+     换人判定的连续性不受影响。另外**当前主用户本身完全不受这个降频影响**，
+     每帧仍然重新检测——B.8遮挡判定覆盖逻辑、B.11入库质量门槛都依赖主用户的
+     `face_area_ratio`保持实时。
+  3. `HAND_GESTURE_INFER_INTERVAL_SECONDS=0.2`——B.9手势识别原来是B线里
+     唯一一个完全没做降频、每帧无脑跑的模型，现在跟B.6表情识别一样加上推理
+     间隔限制，静态手势信号本来就不需要逐帧确认。取值方式：参考
+     `EMOTION_INFER_INTERVAL_SECONDS`(0.6秒)跟`EMOTION_SMOOTHING_WINDOW_
+     SECONDS`(1.5秒)的比例(窗口/间隔≈2.5，保证平滑窗口内至少能采到2-3个
+     样本)，`HAND_GESTURE_SMOOTHING_WINDOW_SECONDS`是0.5秒，按同样比例算出
+     0.2秒。
+- **【重要/破坏性修复】cropped_display跟cropped_bgr共享同一份像素，debug画点被"烧"
+  进了模型的真实输入里**：用户实测B.11同一个人前后两张照片，余弦距离高达~0.9(远超
+  `RECOGNITION_MATCH_THRESHOLD=0.593`)，一度怀疑是自己实现的对齐(旋转)精度不够。
+  排查后发现真正原因是`bombu_live_demo.py`(以及`line_b_dev.py`自身的独立测试循环)
+  里`cropped_display = cropped_bgr`这一行——`detect_face_landmarks()`返回的
+  `cropped_bgr`本身是`frame`的numpy切片(view，不是拷贝)，`cropped_display`又只是
+  它的另一个引用，不是副本。随后`draw_face_landmarks_manual()`(画约478个绿色关键点)
+  和`cv2.line()`(画头部朝向线)都直接画在`cropped_display`上——因为是同一份内存，
+  这些debug标记实际上被画进了`cropped_bgr`本身的像素里。而`face_only_crop`是从
+  `cropped_bgr`切出来的，`emotion_recognizer`(B.6)、`face_identifier`(B.11)拿到的
+  都是"脸上被画了几百个绿点"的画面；`hand_gesture_recognizer`(B.9)之前更是直接吃
+  `cropped_display`(点+线都在)。关键点位置每帧都会随姿态/表情轻微变化，画出来的
+  绿点图案也跟着变，这些图案差异对SFace这类模型来说是显著的像素级噪声，足以让同一个人
+  被误判成两张完全不同的脸——这才是distance异常偏高的根因，不是对齐算法本身的问题。
+  修复：`cropped_display = cropped_bgr.copy()`，把可视化用的副本跟喂给模型的原始画面
+  彻底分开；`hand_gesture_recognizer.update()`也改成传入干净的`cropped_bgr`而不是带
+  标记的`cropped_display`。这个bug从B.5/B.6引入debug可视化开始就一直存在，影响范围
+  是B.6/B.9/B.11三个模型的输入质量，不是这次B.11优化才引入的——顺带也应该会小幅提升
+  表情识别的准确率(HSEmotion之前也是吃着带绿点的画面在跑)。
+- **B.11 known标签在同一个人持续在场时于两个known编号之间来回跳变**：修复
+  cropped_display污染bug之后仍然可能发生(尤其是库里因为早期对齐bug已经把同一个人
+  重复注册成了两个条目，比如known01/known02)——原因是`FaceIdentifier.maybe_update()`
+  之前每次成功推理都无条件用最新的`match()`结果覆盖`recognized_user_id`，如果库里
+  确实存在两份跟当前脸都很接近的embedding聚类，每帧谁的距离更近一点纯属噪声，识别
+  结果就会来回切换，即使主用户从未真正换过人。修复：新增`FaceIdentifier.
+  identity_locked`会话内锁定——同一个主用户会话(`identity_version`不变)里，第一次
+  成功匹配到某个`user_id`后就锁定显示这个结果，不再被后续推理覆盖，只有
+  identity_version变化(真的换人/被短暂追丢重新捕获)才重新允许裁决一次。**这是个
+  权衡，不是彻底解决**：如果会话内第一次匹配恰好判断错了，会一直锁定在错的结果上
+  直到下一次identity_version变化。真正治本的办法是用`manage_user_library.py`把
+  库里因为历史bug重复注册的条目清理掉(比如确认known01/known02其实是同一人，删掉
+  其中一个)，从根上减少这种"两份高度相似embedding互相竞争"的情况。
 
 ---
 

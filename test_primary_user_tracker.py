@@ -2,29 +2,33 @@
 测试脚本：验证B.2主用户选择规则从"人体检测框占画面比例"改成"人脸检测框占画面比例"
 之后，PrimaryUserTracker.update()的选择/延续/挑战逻辑是否符合预期(assert式，失败会抛异常)。
 
-line_b_dev.py顶部import了mediapipe/ultralytics/deepface这几个重量级依赖，但
-PrimaryUserTracker本身是纯Python逻辑，不需要这些库真正跑起来——这里在import
-line_b_dev之前，把这几个模块名注册成空的占位模块，让import语句能通过，
-不需要真的安装这些重依赖也能跑这个测试(不需要摄像头/GPU/模型文件)。
+line_b_dev.py顶部import了mediapipe/ultralytics/deepface/hsemotion_onnx这几个
+重量级依赖，但PrimaryUserTracker本身是纯Python逻辑，不需要这些库真正跑起来——
+这里在import line_b_dev之前，把这几个模块名注册成空的占位模块，让import语句能
+通过，不需要真的安装这些重依赖也能跑这个测试(不需要摄像头/GPU/模型文件)。
 """
 
 import sys
 import types
 
 for _name in ("mediapipe", "mediapipe.tasks", "mediapipe.tasks.python",
-              "mediapipe.tasks.python.vision", "deepface", "ultralytics"):
+              "mediapipe.tasks.python.vision", "deepface", "ultralytics",
+              "hsemotion_onnx", "hsemotion_onnx.facial_emotions"):
     if _name not in sys.modules:
         sys.modules[_name] = types.ModuleType(_name)
 
-# deepface.DeepFace / ultralytics.YOLO 只是在line_b_dev.py里被"from X import Y"，
-# 占位模块本身没有这个属性会导致ImportError，补上占位属性即可(不会被真正调用)。
+# deepface.DeepFace / ultralytics.YOLO / hsemotion_onnx.facial_emotions.HSEmotionRecognizer
+# 只是在line_b_dev.py里被"from X import Y"，占位模块本身没有这个属性会导致
+# ImportError，补上占位属性即可(不会被真正调用——EmotionRecognizer()才会真的去
+# 构造HSEmotionRecognizer，这个测试完全不涉及EmotionRecognizer)。
 sys.modules["deepface"].DeepFace = object()
 sys.modules["ultralytics"].YOLO = object()
+sys.modules["hsemotion_onnx.facial_emotions"].HSEmotionRecognizer = object()
 
 sys.path.insert(0, ".")
 from line_b_dev import (
     PrimaryUserTracker, FACE_AREA_THRESHOLD, SWITCH_MARGIN, SWITCH_HYSTERESIS_SECONDS,
-    LOST_TOLERANCE_SECONDS,
+    LOST_TOLERANCE_SECONDS, lookup_cached_face_area_ratio, IOU_MATCH_THRESHOLD,
 )
 
 
@@ -98,6 +102,37 @@ huge_body_tiny_face = person((0, 0, 900, 900), area_ratio=0.8, face_area_ratio=F
 primary = tracker3.update([huge_body_tiny_face], FACE_AREA_THRESHOLD, now3)
 assert primary is None, "测试5失败：face_area_ratio没过阈值，不应该被选为主用户"
 print("测试5通过：face_area_ratio不够阈值时不会被选中，即使人体框很大")
+
+print()
+print("=" * 60)
+print("测试6：lookup_cached_face_area_ratio() —— B.2候选侦察降频的结转逻辑")
+print("(2026-07新增：跳过真实侦察的帧靠这个函数结转上一次真实结果，不能简单置0，"
+      "否则会破坏PrimaryUserTracker的换人挑战计时器，见该函数文档说明)")
+print("=" * 60)
+cache = [
+    {"bbox": (100, 100, 200, 300), "face_area_ratio": 0.05},
+    {"bbox": (500, 100, 600, 300), "face_area_ratio": 0.02},
+]
+# 6a：这一帧同一个人几乎没动(bbox跟缓存里几乎一样) -> 应该命中，结转对应的face_area_ratio
+same_person_bbox = (102, 100, 202, 300)
+ratio = lookup_cached_face_area_ratio(cache, same_person_bbox)
+assert ratio == 0.05, f"测试6a失败：应该结转0.05，实际{ratio}"
+print("测试6a通过：位置几乎没变的候选人正确结转了上一次的face_area_ratio")
+
+# 6b：画面里新出现的人，缓存里完全没有匹配 -> 应该是0.0(等价于"还没被侦察过")
+brand_new_bbox = (900, 900, 950, 950)
+ratio = lookup_cached_face_area_ratio(cache, brand_new_bbox)
+assert ratio == 0.0, f"测试6b失败：全新的人应该结转0.0，实际{ratio}"
+print("测试6b通过：缓存里没有的新人正确返回0.0")
+
+# 6c：IoU刚好不超过IOU_MATCH_THRESHOLD(几乎不重叠) -> 不应该被误匹配
+barely_overlapping_bbox = (195, 100, 295, 300)  # 跟第一条缓存只有一点点重叠
+ratio = lookup_cached_face_area_ratio(cache, barely_overlapping_bbox)
+assert ratio == 0.0, (
+    f"测试6c失败：IoU不够高时不应该被误匹配到无关的人身上，实际{ratio}"
+)
+print("测试6c通过：IoU不够高时不会误结转成别人的face_area_ratio")
+print(f"(当前IOU_MATCH_THRESHOLD={IOU_MATCH_THRESHOLD}，用于参考)")
 
 print()
 print("=" * 60)

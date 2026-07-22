@@ -73,6 +73,7 @@ import time
 import cv2
 
 import line_b_dev as lb
+import user_library
 from decision_engine import (
     RuleBasedDecisionEngine,
     E_BASELINE, U_BASELINE, I_BASELINE,
@@ -283,6 +284,13 @@ def main():
     hand_gesture_recognizer = lb.HandGestureRecognizer(gesture_recognizer)
     occlusion_detector = lb.CameraOcclusionDetector()
 
+    # ---------- B.11(可选)：用户库。总开关见user_library.FACE_ID_ENABLED，
+    # 关掉时UserLibrary内部所有方法短路成空操作，下面这些对象照常创建但不产生
+    # 任何开销/文件IO，不需要额外加if判断。 ----------
+    user_lib = user_library.UserLibrary()
+    face_identifier = lb.FaceIdentifier(user_lib)
+    enrollment_tracker = user_library.EnrollmentTracker()
+
     decision_engine = RuleBasedDecisionEngine()
     audio_reader = AudioStateReader(AUDIO_STATE_FILE_PATH)
     dline_reader = DLineStateReader(DLINE_STATE_FILE_PATH)
@@ -301,7 +309,8 @@ def main():
         cap = _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                          hand_gesture_recognizer, occlusion_detector,
                          face_landmarker, face_scout_landmarker,
-                         decision_engine, audio_reader, dline_reader, start_time)
+                         decision_engine, audio_reader, dline_reader, start_time,
+                         user_lib, face_identifier, enrollment_tracker)
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
     finally:
@@ -326,10 +335,17 @@ def main():
 def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
               hand_gesture_recognizer, occlusion_detector,
               face_landmarker, face_scout_landmarker,
-              decision_engine, audio_reader, dline_reader, start_time):
+              decision_engine, audio_reader, dline_reader, start_time,
+              user_lib, face_identifier, enrollment_tracker):
     prev_identity_version = tracker.identity_version
     last_timestamp_ms = -1
     last_state_print_time = 0.0
+    # 2026-07新增：B.2候选人脸侦察降频用的状态。candidate_scout_cache存的是"上一次
+    # 真实侦察帧"里每个候选人的(bbox, face_area_ratio)，供跳过侦察的帧结转用，
+    # 见lb.CANDIDATE_FACE_SCOUT_INTERVAL_SECONDS/lb.lookup_cached_face_area_ratio()
+    # 的详细说明。
+    candidate_scout_last_time = 0.0
+    candidate_scout_cache = []
 
     while True:
         ret, frame = cap.read()
@@ -350,7 +366,17 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         last_timestamp_ms = timestamp_ms
 
         # ---------- B.2: 人体检测 + 主用户选择/追踪(直接复用line_b_dev的类) ----------
-        results = model(frame, classes=[0], conf=lb.CONF_THRESHOLD, verbose=False)
+        results = model(frame, classes=[0], conf=lb.CONF_THRESHOLD, verbose=False, imgsz=lb.YOLO_INFERENCE_IMGSZ)
+
+        # 2026-07新增：这一帧是不是"真实侦察帧"，只在这一种帧里才会真的调用
+        # face_scout_landmarker；不是的话，非主用户候选人结转上一次真实侦察的结果
+        # (见lb.CANDIDATE_FACE_SCOUT_INTERVAL_SECONDS上面的详细说明)。
+        should_scout_candidates = (
+            now - candidate_scout_last_time >= lb.CANDIDATE_FACE_SCOUT_INTERVAL_SECONDS
+        )
+        if should_scout_candidates:
+            candidate_scout_last_time = now
+        new_candidate_scout_cache = []
 
         persons = []
         for box in results[0].boxes:
@@ -365,9 +391,19 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             face_bbox = None
             face_area_ratio = 0.0
             if area_ratio > lb.AREA_THRESHOLD:
-                face_bbox = lb.detect_candidate_face_bbox(frame, bbox, face_scout_landmarker)
-                if face_bbox is not None:
-                    face_area_ratio = lb.compute_area_ratio(face_bbox, frame_width, frame_height)
+                # 当前主用户不受降频影响，每帧都重新检测——B.8遮挡判定/B.11入库质量
+                # 门槛依赖这个值保持实时。
+                is_current_primary_user = (
+                    tracker.primary_user is not None
+                    and lb.compute_iou(tracker.primary_user["bbox"], bbox) > lb.IOU_MATCH_THRESHOLD
+                )
+                if is_current_primary_user or should_scout_candidates:
+                    face_bbox = lb.detect_candidate_face_bbox(frame, bbox, face_scout_landmarker)
+                    if face_bbox is not None:
+                        face_area_ratio = lb.compute_area_ratio(face_bbox, frame_width, frame_height)
+                    new_candidate_scout_cache.append({"bbox": bbox, "face_area_ratio": face_area_ratio})
+                else:
+                    face_area_ratio = lb.lookup_cached_face_area_ratio(candidate_scout_cache, bbox)
 
             persons.append({
                 "bbox": bbox,
@@ -377,18 +413,28 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 "conf": detection_conf,
             })
 
+        if should_scout_candidates:
+            candidate_scout_cache = new_candidate_scout_cache
+
         primary_user = tracker.update(persons, lb.FACE_AREA_THRESHOLD, now)
         distance_trend = tracker.get_distance_trend()
         distance_level = tracker.get_distance_level()
 
         # ---------- B.8 遮挡检测：全画面，独立于primary_user ----------
+        # 2026-07更新：把primary_user_face_area_ratio传进去，供occlusion_detector
+        # 做"已经看到够格的人脸就直接判定非遮挡"这个覆盖判定，见CameraOcclusionDetector
+        # 类文档——避免近距离人脸被skin_ratio/blur_variance误判成cover_camera。
         person_present = len(persons) > 0
-        is_occluded, occlusion_debug = occlusion_detector.update(frame, person_present, now)
+        primary_user_face_area_ratio = primary_user.get("face_area_ratio", 0.0) if primary_user is not None else 0.0
+        is_occluded, occlusion_debug = occlusion_detector.update(
+            frame, person_present, now, primary_user_face_area_ratio
+        )
 
         if tracker.identity_version != prev_identity_version:
             emotion_recognizer.reset()
             eye_contact_detector.reset()
             hand_gesture_recognizer.reset()
+            face_identifier.reset()
             prev_identity_version = tracker.identity_version
 
         # ---------- B.5/B.6/B.7/B.9：只有主用户存在时才跑，B.8只剩遮挡摄像头状态 ----------
@@ -406,7 +452,17 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             cropped_bgr, landmarks = lb.detect_face_landmarks(
                 frame, crop_box, face_landmarker, timestamp_ms
             )
-            cropped_display = cropped_bgr
+            # 2026-07修复(重要)：cropped_display必须是cropped_bgr的副本，不能是同一个
+            # numpy数组引用。detect_face_landmarks()内部返回的cropped_bgr是frame的切片
+            # (view，不是拷贝)，下面draw_face_landmarks_manual()/cv2.line()会直接在
+            # cropped_display上画绿色关键点/头部朝向线——如果这里不做.copy()，这些debug
+            # 标记会被画到cropped_bgr本身的像素上，而face_only_crop是从cropped_bgr切出来
+            # 的，emotion_recognizer/face_identifier会拿到"脸上被画了几百个绿点"的画面去
+            # 算表情/人脸embedding，SFace这类模型对这种像素级噪声很敏感——同一个人不同帧
+            # 关键点位置略有不同，画出来的绿点图案也不同，会让embedding距离被这堆无关的
+            # 绿点噪声拉得很大，这正是实测同一个人distance到0.9左右的根因，不是真的"对齐
+            # 精度不够"。
+            cropped_display = cropped_bgr.copy()
 
             if landmarks is not None:
                 face_detected = True
@@ -419,6 +475,28 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 )
                 face_only_crop = cropped_bgr[face_y1:face_y2, face_x1:face_x2]
                 face_emotion = emotion_recognizer.maybe_update(face_only_crop, now)
+                # B.11(可选)：跟表情识别一样复用同一份紧凑人脸裁剪区域，库未启用时
+                # maybe_update内部直接短路，这里不需要额外判断。
+                # 2026-07新增：人脸占比太小(离得远/侧脸)时，不去跑这次推理——一来这种
+                # 质量的裁剪本来就不太可能得到可靠的embedding，二来这类质量不够的裁剪
+                # 更容易撞上DeepFace centerface后端"这一帧没检测到脸"的已知bug(见
+                # FaceIdentifier.maybe_update()异常处理里的说明)，跳过能同时省算力、
+                # 减少无意义的失败重试，缓解画面卡顿。门槛复用
+                # MIN_FACE_AREA_RATIO_FOR_ENROLLMENT，跟"够不够格被注册"用同一个标准，
+                # 不用再引入一个新的magic number。
+                # 2026-07新增(降低卡顿第二版)：复用同一份landmarks算出双眼中心点坐标，
+                # 换算成face_only_crop自己坐标系下的位置(减掉face_x1/face_y1这个偏移)，
+                # 传给FaceIdentifier自己做对齐+detector_backend="skip"，省掉DeepFace
+                # 内部重复跑一次centerface检测的开销，见FaceIdentifier.maybe_update()
+                # 文档说明。
+                face_area_ratio_for_identity = (
+                    primary_user.get("face_area_ratio", 0.0) if primary_user is not None else 0.0
+                )
+                if face_area_ratio_for_identity >= user_library.MIN_FACE_AREA_RATIO_FOR_ENROLLMENT:
+                    eye_points = lb.estimate_eye_centers_from_landmarks(
+                        landmarks, crop_w, crop_h, offset_x=face_x1, offset_y=face_y1
+                    )
+                    face_identifier.maybe_update(face_only_crop, now, eye_points=eye_points)
 
                 eye_contact, head_pose = eye_contact_detector.update(
                     landmarks, crop_w, crop_h, now
@@ -428,14 +506,18 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                              head_pose["direction_end_2d"], (0, 220, 255), 2)
             else:
                 face_emotion = emotion_recognizer.maybe_update(None, now)
+                face_identifier.maybe_update(None, now)
                 eye_contact, head_pose = eye_contact_detector.update(None, 0, 0, now)
 
             if is_occluded:
                 gesture = "cover_camera"
                 hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
             else:
+                # 2026-07修复：喂给手势识别模型的也应该是没被画点/画线污染的cropped_bgr，
+                # 不是画了debug标记的cropped_display——同样是上面那个aliasing bug的一部分，
+                # 这里之前一直在用带标记的画面跑手势识别，理由跟emotion/identity一致。
                 hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(
-                    cropped_display, now, timestamp_ms
+                    cropped_bgr, now, timestamp_ms
                 )
         else:
             if is_occluded:
@@ -462,6 +544,50 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                                            safety_state=safety_state, physical_state=physical_state,
                                            events=events, now=now)
 
+        # ---------- B.11(可选)：用户库 —— 已识别用户在M2时更新"最近交互时间"，
+        # 未识别用户满足"连续30s主用户+期间进过M2"门槛后尝试匹配/注册。
+        # user_library.FACE_ID_ENABLED=False时，下面这些调用全部短路成空操作，
+        # 见user_library.py模块文档。 ----------
+        enrollment_tracker.update(tracker.identity_version, primary_user is not None,
+                                   decision["M"], now)
+
+        if face_identifier.recognized_user_id is not None:
+            if decision["M"] == "M2":
+                user_lib.touch(face_identifier.recognized_user_id, now)
+                if face_identifier.last_embedding is not None:
+                    user_lib.add_embedding_sample(
+                        face_identifier.recognized_user_id, face_identifier.last_embedding
+                    )
+        # 2026-07新增诊断：满足30s+M2门槛后，如果卡在质量门槛/embedding还没算出来，
+        # 之前是完全静默地每帧重试、什么都不打印，用户没法判断到底卡在哪一步。
+        # 这里记一个原因，跟其余状态一起在下面的1Hz节流打印块里输出。
+        enrollment_blocked_reason = None
+        if enrollment_tracker.should_attempt_enrollment(now) and face_identifier.recognized_user_id is None:
+            face_area_ratio = primary_user.get("face_area_ratio", 0.0) if primary_user else 0.0
+            quality_ok = face_area_ratio >= user_library.MIN_FACE_AREA_RATIO_FOR_ENROLLMENT
+            if quality_ok and face_identifier.last_embedding is not None:
+                matched_user_id, _ = user_lib.match(face_identifier.last_embedding)
+                if matched_user_id is not None:
+                    # 阈值边缘的漏判：这一刻单独匹配上了，按已识别用户处理，不新注册
+                    user_lib.touch(matched_user_id, now)
+                    face_identifier.recognized_user_id = matched_user_id
+                else:
+                    user_lib.enroll(
+                        face_identifier.last_embedding, face_identifier.last_face_crop, now
+                    )
+                enrollment_tracker.mark_decided()
+            else:
+                enrollment_blocked_reason = (
+                    f"已满足30s+M2门槛，但暂缓注册: face_area_ratio={face_area_ratio:.4f}"
+                    f"(需要>{user_library.MIN_FACE_AREA_RATIO_FOR_ENROLLMENT}，"
+                    f"quality_ok={quality_ok}) "
+                    f"last_embedding_available={face_identifier.last_embedding is not None}"
+                    + ("" if quality_ok else "  ← 常见原因：离摄像头太远/侧脸，人脸检测框太小")
+                    + ("" if face_identifier.last_embedding is not None
+                       else "  ← 常见原因：DeepFace.represent()还没成功跑出一次结果，"
+                            "看看有没有'人脸身份识别出错'的报错打印")
+                )
+
         if now - last_state_print_time >= 1.0:
             last_state_print_time = now
             print(f"[VisionState] {vision_state}")
@@ -470,6 +596,14 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             print(f"[PhysicalState] {physical_state}")
             print(f"[Decision] M={decision['M']}  action={decision['action_code']}"
                   f"({decision['action_name']})  E={decision['E']} U={decision['U']} I={decision['I']}")
+            if user_library.FACE_ID_ENABLED:
+                print(f"[UserLibrary] enabled={user_lib.enabled}  size={user_lib.size()}/"
+                      f"{user_library.MAX_LIBRARY_SIZE}  "
+                      f"recognized={user_lib.display_label(face_identifier.recognized_user_id)}"
+                      f"({face_identifier.recognized_user_id})"
+                      f"  match_distance={face_identifier.last_match_distance}")
+                if enrollment_blocked_reason is not None:
+                    print(f"[UserLibrary] {enrollment_blocked_reason}")
 
         # ---------- 可视化 ----------
         for person in persons:
@@ -481,7 +615,14 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
             if is_primary:
                 label_y = y1 - 10 if y1 - 10 > 10 else y1 + 20
-                cv2.putText(frame, "primary_user", (x1, label_y),
+                # B.11(可选)：如果这次识别到的是用户库里的老熟人，在"primary_user"
+                # 后面追加known01~known20这个展示标签；库未启用/未识别到时
+                # display_label()返回None，标签维持原样不受影响。
+                primary_label = "primary_user"
+                known_label = user_lib.display_label(face_identifier.recognized_user_id)
+                if known_label is not None:
+                    primary_label = f"{primary_label} {known_label}"
+                cv2.putText(frame, primary_label, (x1, label_y),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
             # 人脸检测框(B.2主用户选择现在按这个占比判定)：主用户的脸用黄色，
