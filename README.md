@@ -1,6 +1,6 @@
 # 邦布（Bombo）感知与决策系统
 
-版本：`0.2.0`（见 [VERSION](VERSION)，开发中，未做正式发布）
+版本：`0.2.1`（见 [VERSION](VERSION)，开发中，未做正式发布）
 
 邦布机器人头部的感知-决策系统：通过摄像头、麦克风、触觉/IMU 传感器采集环境与用户信号，
 经规则引擎输出机器人的行为通道（M）与情绪化连续状态（E/U/I），驱动上层动作表现（表情、
@@ -10,7 +10,7 @@
 
 | 线路 | 文件 | 职责 |
 | --- | --- | --- |
-| B（视觉） | [line_b_dev.py](line_b_dev.py) | 人体检测、主用户追踪、接近/离开、人脸表情、对视、手势 |
+| B（视觉） | [line_b_dev.py](line_b_dev.py) | 人体检测、主用户追踪（2026-07起按人脸检测框占画面比例判定，而不是人体检测框）、接近/离开、人脸表情、对视、手势 |
 | C（听觉） | [line_c_dev.py](line_c_dev.py) | 语音起止检测(VAD)、ASR、语音情绪、关键词、巨响/节拍、语义意图分类 |
 | D（触觉/姿态） | [line_d_dev.py](line_d_dev.py) | 触觉模式识别（单击/连拍/长按）、IMU 姿态与跌落/搬动检测 |
 | E（决策） | [decision_engine.py](decision_engine.py) | 汇总 B/C/D 输出，规则化决策出行为通道 M 与 E/U/I 连续状态 |
@@ -31,12 +31,16 @@ bombo-vision/
 ├── line_c_dev.py                # 线路C：听觉感知（单独可运行）
 ├── line_d_dev.py                # 线路D：触觉/姿态感知（单独可运行，需要硬件）
 ├── decision_engine.py           # 线路E：规则决策引擎（被其他文件import，不单独运行）
+├── decision_engine_legacy.py    # 线路E旧版实现备份（2026-07 EUIEngine重构前，仅供参考，不再被其他文件import）
 ├── audio_process_worker.py      # C线子进程worker（由bombu_live_demo.py自动拉起）
 ├── imu_touch_process_worker.py  # D线子进程worker（由bombu_live_demo.py自动拉起）
 ├── predownload_models.py        # 一次性预下载C线用到的大模型
 ├── download_ESP32.py            # 辅助脚本：批量下载ESP32 Arduino工具链（固件烧录用，与主程序无关）
 ├── test_decision_engine.py      # 决策引擎回归测试（trace式，人工看输出）
 ├── test_c5_integration.py       # C.5语义意图+决策引擎联调测试（assert式）
+├── test_eui_habituation.py      # EUIEngine"刺激-习惯化-饱和"机制验证（trace式，人工看输出）
+├── test_primary_user_tracker.py # B.2主用户选择/延续/挑战逻辑回归测试（assert式，不需要摄像头/mediapipe）
+├── test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则的时序逻辑回归（assert式）
 ├── VERSION                       # 当前版本号
 ├── yolov8n.pt / face_landmarker.task
 │                                 # 视觉模型文件，首次运行自动下载并缓存（已.gitignore）
@@ -115,7 +119,8 @@ fork-after-thread 崩溃（`mutex lock failed`，直接 abort 整个进程）。
 # 视觉线（需要摄像头）
 python line_b_dev.py
 # 按 q 退出（先点一下摄像头画面窗口再按）
-# 弹出两个窗口：主画面（检测框+状态栏） + 主用户裁剪区域（人脸/姿态关键点可视化）
+# 弹出两个窗口：主画面（人体框+人脸检测框+状态栏，人脸框：主用户黄色/其他候选人青色）
+#             + 主用户裁剪区域（人脸关键点+头部朝向可视化）
 # 控制台每秒打印一次 [VisionState] 完整结构
 
 # 听觉线（需要麦克风+联网下载模型）
@@ -182,8 +187,13 @@ result = engine.update(
     touch_state=..., safety_state=..., physical_state=...,
     events={...}, now=timestamp,
 )
-# result 包含: M（行为通道）、E/U/I（连续值+离散位）、
-#             action_code（如 "M2U0I1E1"）、action_name（中文动作名）、duration_so_far
+# result 包含: M（行为通道）、m_reason（触发这次M判定的具体原因，如"keyword=邦布"、
+#             "primary_user_detected"，供调试/可视化展示用，见MResolver.resolve()）、
+#             E/U/I（连续值+离散位）、
+#             action_code（如 "M2U0I1E1"）、action_name（中文动作名）、duration_so_far、
+#             eui_reasons（当前正在影响EUI的原因，按影响力从大到小排序的字符串列表，
+#             供调试/可视化展示用，见decision_engine.py EUIEngine._build_reasons()；
+#             bombu_live_demo.py左上角的调试面板已经在用这两个字段）
 ```
 
 行为通道优先级：`SAFETY_OVERRIDE`（跌落等物理安全事件） > `COMMAND_STOP`（语音喊停）
@@ -195,9 +205,12 @@ result = engine.update(
 ```bash
 python test_decision_engine.py    # 决策引擎状态转移/EUI迟滞回归（trace式，人工核对打印内容）
 python test_c5_integration.py     # C.5语义意图+COMMAND_STOP+M3联调（assert式，失败会抛异常）
+python test_eui_habituation.py    # EUIEngine"刺激-习惯化-饱和"机制验证（trace式，人工核对打印内容）
+python test_primary_user_tracker.py  # B.2主用户选择/延续/挑战逻辑回归（assert式，会给mediapipe/ultralytics/deepface打桩，不需要真的装这些重依赖）
+python test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则回归，含ASR延迟场景（assert式）
 ```
 
-两者都是手写脚本（不依赖 pytest/unittest），直接用 `python <file>.py` 运行即可。
+五者都是手写脚本（不依赖 pytest/unittest），直接用 `python <file>.py` 运行即可。
 
 ### 5. 硬件相关辅助脚本
 
@@ -226,8 +239,12 @@ M行为通道/动作编码，不直接驱动舵机，动作表现层需要自行
 
 - **C.3 关键词检测**（"邦布"/"伊艾斯"唤醒词）存在误触发，个别扩展变体词（如"帮助"）在
   日常对话中被误识别，尚待用真实误识别样本扩充/收紧匹配规则。
-- **`speech_directed_to_robot`**（判断说话是否针对机器人）仍是占位实现，恒返回`unknown`，
-  决策引擎的M2判断目前用 keyword/gesture/command 意图做强信号顶替，说话+对视做弱信号。
+- **`speech_directed_to_robot`**（判断说话是否针对机器人）本身仍是线路C的占位实现，
+  恒返回`unknown`；但决策引擎从2026-07起新增了`SpeechAttentionGate`，用"这段话期间
+  是否对视过机器人"(跨线路B+C融合判断)部分补上了这个语义——keyword/command强信号、
+  语义意图对EUI的贡献、语音情绪对EUI的贡献，现在都需要说话期间对视过才算数，
+  COMMAND_STOP(安全喊停)例外。手势(hand_gesture=="open_palm")仍不受此约束，
+  见`decision_engine.py`的`SpeechAttentionGate`类文档。
 - **近场语音过滤**是单声道纯音量近似方案，非真正空间定位，远处大声说话可能被误判为近场。
 - **C.4 巨响/节拍检测**、**C.5 语义意图分类**的阈值/锚点例句均为占位或初步校准值，未在
   真实使用环境下充分调优。

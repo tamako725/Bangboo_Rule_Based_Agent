@@ -4,7 +4,7 @@
 
 import sys
 sys.path.insert(0, ".")
-from decision_engine import RuleBasedDecisionEngine, ACTION_SWITCH_CONFIRM_SECONDS, ACTION_MIN_DURATION_SECONDS
+from decision_engine import RuleBasedDecisionEngine, ACTION_SWITCH_CONFIRM_SECONDS, SAFETY_OVERRIDE_DURATION
 
 
 def empty_vision_state():
@@ -56,13 +56,16 @@ for i in range(6):
 
 print()
 print("=" * 60)
-print("测试3：成为主用户+喊了关键词 -> 应该触发M2(强信号,不需要eye_contact)")
+print("测试3：成为主用户+喊了关键词 -> 应该触发M2(强信号)")
+print("2026-07起：keyword是语音信号，需要说话期间对视过机器人才算数")
+print("(SpeechAttentionGate，见decision_engine.py)，这里给了eye_contact+speech_detected")
 print("=" * 60)
 vs = empty_vision_state()
 vs["person_present"] = True
 vs["primary_user_detected"] = True
-vs["eye_contact"] = False  # 特意不给眼神接触，验证强信号能不能独立触发M2
+vs["eye_contact"] = True  # 说这句话期间对视过机器人，keyword才算数
 as_ = empty_audio_state()
+as_["speech_detected"] = True
 as_["keyword"] = "邦布"
 for i in range(6):
     now += 0.2
@@ -78,12 +81,13 @@ print("=" * 60)
 engine2 = RuleBasedDecisionEngine()
 now2 = 2000.0
 vs2 = empty_vision_state()
-vs2["primary_user_detected"] = True  # 让I的target大概在55-60附近(baseline40+20)
 as2 = empty_audio_state()
+# 2026-07更新：primary_user_detected/eye_contact不再贡献EUI(纯感知信号，只参与M判定)，
+# 这里改用distance_trend=="approaching"(唯一还在贡献I的氛围信号)交替制造I target
+# 在阈值附近小幅波动，baseline40 + AMBIENT_I_APPROACHING(10) = 50附近
 for i in range(15):
     now2 += 0.3
-    # 交替加不加eye_contact，制造I target在阈值附近小幅波动
-    vs2["eye_contact"] = (i % 3 == 0)
+    vs2["distance_trend"] = "approaching" if (i % 3 == 0) else "unknown"
     result = engine2.update(vs2, as2, now=now2)
     print(f"t={now2:.1f}  I={result['I']:.1f}  I_bit={result['I_bit']}")
 
@@ -124,7 +128,7 @@ for i in range(6):
 print(f"确认后的状态: M={result['M']}  action={result['action_code']}  duration={result['duration_so_far']}")
 
 # 立刻触发安全事件，即使当前动作还没播满最短时长，也应该被立即打断
-now4 += 0.05  # 只过了50ms，远小于ACTION_MIN_DURATION_SECONDS(0.8s)
+now4 += 0.05  # 只过了50ms，远小于当前动作(3秒占位时长)的最短播放时长
 safety_state = {"is_triggered": True}
 result = engine4.update(vs4, as4, safety_state=safety_state, now=now4)
 print(f"触发安全事件后: M={result['M']}  action={result['action_code']}  "

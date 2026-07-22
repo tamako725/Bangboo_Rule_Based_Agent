@@ -2,7 +2,9 @@
 线路B - 开发中主文件（B.2 - B.8 + B.10，Pipeline已打通）
 
 已实现：
-    B.2 人体检测 + 主用户选择
+    B.2 人体检测 + 主用户选择（2026-07：选择标准从"人体检测框占画面的面积比例"改成
+        "人脸检测框占画面的面积比例"，见PrimaryUserTracker.update()和
+        compute_candidate_face_area_ratio()的说明）
     B.3 主用户帧间追踪（IoU匹配 + 丢失容忍 + 切换迟滞）
     B.4 接近/离开检测（distance_trend + distance_level，阈值已按实测校准）
     B.5 人脸检测 + 关键点提取
@@ -64,7 +66,14 @@ from mediapipe.tasks.python import vision as mp_vision
 from ultralytics import YOLO
 
 # ---------- B.2 配置区 ----------
-AREA_THRESHOLD = 0.1# 主用户检测框在图像中的最低占比阈值
+# 2026-07更新：主用户"是不是够格"的判定标准从"人体检测框占画面比例"改成
+# "人脸检测框占画面比例"，真正的选择/挑战阈值是下面的FACE_AREA_THRESHOLD。
+# AREA_THRESHOLD现在只是一道预筛选："人体框占比连这个都不到的候选人，明显太小/
+# 太远，直接跳过、不去花算力检测他的脸"，纯粹是省性能用的，不再是主用户的判定依据。
+AREA_THRESHOLD = 0.1  # 预筛选阈值：人体检测框占画面比例低于这个值，不参与人脸侦察
+FACE_AREA_THRESHOLD = 0.01   # 主用户判定阈值(占位/未实测校准)：人脸检测框占画面面积比例
+                              # 至少要到这个值才有资格成为/挑战主用户。人脸天然比人体
+                              # 小很多，不能直接沿用AREA_THRESHOLD=0.1这个量级。
 CONF_THRESHOLD = 0.5
 MODEL_NAME = "yolov8n.pt"
 
@@ -74,14 +83,19 @@ LOST_TOLERANCE_SECONDS = 0.8
 SWITCH_MARGIN = 1.2
 SWITCH_HYSTERESIS_SECONDS = 1.5
 
-# ---------- B.4 配置区（已按实测校准）----------
+# ---------- B.4 配置区 ----------
+# distance_trend(接近/离开趋势)部分已按实测校准，判断依据仍是人体框高度变化，未改动。
 HEIGHT_WINDOW_SECONDS = 0.7
 TREND_GROWTH_THRESHOLD = 1.15
 TREND_SHRINK_THRESHOLD = 0.87
 
-DISTANCE_LEVEL_TOO_CLOSE = 0.90
-DISTANCE_LEVEL_NEAR = 0.70
-DISTANCE_LEVEL_MID = 0.50
+# distance_level(距离档位)：2026-07更新，判断依据从"人体检测框高度占画面高度比例"
+# 改成"人脸检测框面积占画面面积比例"(跟B.2主用户选择这次改用的face_area_ratio
+# 口径保持一致)，数值尺度完全不同，原来按人体框高度校准的0.90/0.70/0.50不能直接
+# 沿用，这里是按人脸面积比例重新猜的占位值，未实测校准，需要之后用真实数据校准。
+DISTANCE_LEVEL_TOO_CLOSE = 0.5  # 2026-07更新：从0.30上调到0.5
+DISTANCE_LEVEL_NEAR = 0.1
+DISTANCE_LEVEL_MID = 0.02
 
 # ---------- B.5 配置区 ----------
 CROP_PADDING_RATIO = 0.25
@@ -99,7 +113,14 @@ FACE_MIN_TRACKING_CONFIDENCE = 0.5
 # 表情识别，7类标准FER类别，与线路C语音情绪识别的类别体系保持一致
 EMOTION_INFER_INTERVAL_SECONDS = 0.6   # 推理间隔，约1.7Hz，落在文档要求的1-2Hz区间
 EMOTION_SMOOTHING_WINDOW_SECONDS = 1.5 # 多数投票的时间窗口，对应文档"1-2秒窗口"
-EMOTION_CONFIDENCE_THRESHOLD = 0.6     # 低于这个置信度直接判unknown，对应文档"0.6-0.75"下限
+# 2026-07更新：置信度阈值不再是7类统一的一个值，也不再是两档，而是拆到接近
+# 逐类：happy误判成本最低，阈值维持0.6；surprise阈值提到0.8；sad/angry/fear/
+# disgust这4类误判成本最高(容易引发不必要的负面响应)，阈值提到0.9，判定最谨慎。
+# neutral和其他兜底情况仍用0.6。
+EMOTION_CONFIDENCE_THRESHOLD_HAPPY = 0.6      # happy
+EMOTION_CONFIDENCE_THRESHOLD_SURPRISE = 0.8   # surprise
+EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE = 0.9   # sad/angry/fear/disgust
+EMOTION_CONFIDENCE_THRESHOLD_DEFAULT = 0.6    # neutral及其他兜底情况
 
 # ---------- B.7 配置区 ----------
 # 对视检测：简化方案，只用头部朝向(yaw/pitch)近似判断，不做虹膜级别精细视线估计
@@ -343,12 +364,60 @@ def compute_face_bbox_from_landmarks(landmarks, image_width, image_height, margi
     return (x1, y1, x2, y2)
 
 
+def detect_candidate_face_bbox(frame, body_bbox, face_scout_landmarker):
+    """
+    对应B.2主用户选择：在某个候选人体框(body_bbox)的裁剪区域内跑一次性人脸检测，
+    返回这张脸在整张画面(frame)坐标系下的检测框；检测不到脸时返回None。
+
+    这里特意用一个独立的、IMAGE运行模式(无时序状态、不要求时间戳递增)的
+    face_scout_landmarker实例，跟服务于"已经选定的主用户"的B.5那个VIDEO模式
+    face_landmarker实例完全分开：B.5那个实例靠时间戳连续性做关键点时序平滑，
+    是专门喂给同一个人连续帧的；如果拿它去交替检测好几个不同候选人的裁剪画面，
+    会打乱它内部的时序假设，连带污染B.6(表情)/B.7(对视)真正在用的关键点稳定性。
+    候选人脸侦察只是"这一帧这个人的脸大概占多大"，不需要时序平滑，用无状态的
+    IMAGE模式实例反而更合适、也更干净。
+    """
+    crop_box = crop_primary_user_region(frame, body_bbox)
+    cx1, cy1, cx2, cy2 = crop_box
+    cropped = frame[cy1:cy2, cx1:cx2]
+    if cropped.size == 0:
+        return None
+
+    rgb_cropped = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_cropped)
+    result = face_scout_landmarker.detect(mp_image)
+
+    if not result.face_landmarks:
+        return None
+
+    landmarks = result.face_landmarks[0]  # num_faces=1，只会有一张脸
+    crop_h, crop_w = cropped.shape[:2]
+    face_x1, face_y1, face_x2, face_y2 = compute_face_bbox_from_landmarks(landmarks, crop_w, crop_h)
+
+    # 上面算出的坐标是相对裁剪区域的，加回裁剪区域左上角的偏移，换算成整张画面坐标
+    return (cx1 + face_x1, cy1 + face_y1, cx1 + face_x2, cy1 + face_y2)
+
+
+def compute_candidate_face_area_ratio(frame, body_bbox, face_scout_landmarker, frame_width, frame_height):
+    """
+    算出某个候选人体框对应的人脸检测框占整个画面的面积比例(供PrimaryUserTracker
+    评判"谁够格成为/挑战主用户"用，见该类文档说明)。检测不到脸时返回0.0，不编造数值。
+    """
+    face_bbox = detect_candidate_face_bbox(frame, body_bbox, face_scout_landmarker)
+    if face_bbox is None:
+        return 0.0
+    return compute_area_ratio(face_bbox, frame_width, frame_height)
+
+
 class EmotionRecognizer:
     """
     对应文档 B.6：表情识别 (angry/happy/sad/neutral/fear/disgust/surprise/unknown)。
     - 不是每帧都跑DeepFace，按 EMOTION_INFER_INTERVAL_SECONDS 降频
     - 在 EMOTION_SMOOTHING_WINDOW_SECONDS 窗口内做多数投票，避免逐帧输出抖动
-    - 置信度低于阈值时输出 unknown
+    - 置信度低于阈值时输出 unknown，阈值接近逐类设置(见maybe_update()里的判断)：
+      happy用EMOTION_CONFIDENCE_THRESHOLD_HAPPY=0.6，
+      surprise用EMOTION_CONFIDENCE_THRESHOLD_SURPRISE=0.8，
+      sad/angry/fear/disgust用EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE=0.9(最谨慎)
     """
 
     def __init__(self):
@@ -398,7 +467,16 @@ class EmotionRecognizer:
             emotion_probs = result["emotion"]  # dict: {"angry": 12.3, "happy": 60.1, ...} 单位是百分比
             dominant = max(emotion_probs, key=emotion_probs.get)
             confidence = emotion_probs[dominant] / 100.0
-            if confidence >= EMOTION_CONFIDENCE_THRESHOLD:
+            # 2026-07更新：阈值拆到接近逐类，不再是两档。
+            if dominant == "happy":
+                threshold = EMOTION_CONFIDENCE_THRESHOLD_HAPPY
+            elif dominant == "surprise":
+                threshold = EMOTION_CONFIDENCE_THRESHOLD_SURPRISE
+            elif dominant in ("sad", "angry", "fear", "disgust"):
+                threshold = EMOTION_CONFIDENCE_THRESHOLD_NEGATIVE
+            else:
+                threshold = EMOTION_CONFIDENCE_THRESHOLD_DEFAULT
+            if confidence >= threshold:
                 label = dominant
         except Exception as e:
             print(f"表情识别出错(跳过这一次): {e}")
@@ -782,7 +860,23 @@ def build_vision_state(person_present, primary_user, tracker, distance_trend, di
 
 
 class PrimaryUserTracker:
-    """维护主用户的帧间追踪状态 (B.3) + 高度时间序列 (B.4)"""
+    """
+    维护主用户的帧间追踪状态 (B.3) + 高度时间序列 (B.4)。
+
+    2026-07更新：谁"够格"成为/挑战主用户，评分标准从"人体检测框占画面面积比例"
+    (area_ratio)改成"人脸检测框占画面面积比例"(face_area_ratio)——update()里所有
+    原本比较area_ratio的地方都改成比较face_area_ratio，包括初次选择、丢失后重新
+    选择、挑战者判定。face_area_ratio需要由调用方在调用update()之前，对每个候选人
+    额外跑一次人脸侦察算出来(见compute_candidate_face_area_ratio())，persons列表里
+    不带这个字段的候选人默认当0处理(见update()里的.get())，永远不会够格。
+
+    这带来一个行为变化：背对镜头/脸完全不可见的人，即使人体框很大，也不能成为/
+    保持主用户身份(因为face_area_ratio=0，选择判定过不去)——这跟"主用户"这个概念
+    本身的语义是一致的(既然要跟人互动，至少得看得到脸)。但同一个人身份的帧间延续
+    仍然靠人体框IoU匹配(_match by compute_iou，见update()中段)，不要求每一帧都能
+    看到脸，短暂转头/低头不会丢失主用户身份，只有真正丢失身体检测框超过
+    LOST_TOLERANCE_SECONDS才会清空。
+    """
 
     def __init__(self):
         self.primary_user = None
@@ -823,32 +917,49 @@ class PrimaryUserTracker:
         else:
             return "stable"
 
-    def get_distance_level(self, frame_height):
+    def get_distance_level(self):
+        """
+        2026-07更新：判断依据从"人体检测框高度占画面高度比例"改成"人脸检测框面积占
+        画面面积比例"(face_area_ratio)，不再需要frame_height参数(面积比例本身已经是
+        归一化的，跟人体框高度比例不是同一套尺度，不能混用)。
+        primary_user没有检测到脸(face_area_ratio缺省为0.0)时，同样落入"far"档，
+        跟"看不清/看不到脸就不该判断很近"的直觉一致。
+        """
         if self.primary_user is None:
             return "unknown"
-        height = compute_bbox_height(self.primary_user["bbox"])
-        height_ratio = height / frame_height
+        face_area_ratio = self.primary_user.get("face_area_ratio", 0.0)
 
-        if height_ratio > DISTANCE_LEVEL_TOO_CLOSE:
+        if face_area_ratio > DISTANCE_LEVEL_TOO_CLOSE:
             return "too_close"
-        elif height_ratio > DISTANCE_LEVEL_NEAR:
+        elif face_area_ratio > DISTANCE_LEVEL_NEAR:
             return "near"
-        elif height_ratio > DISTANCE_LEVEL_MID:
+        elif face_area_ratio > DISTANCE_LEVEL_MID:
             return "mid"
         else:
             return "far"
 
-    def update(self, persons, area_threshold, now):
-        candidates = [p for p in persons if p["area_ratio"] > area_threshold]
+    def update(self, persons, face_area_threshold, now):
+        """
+        persons: 每个候选人的字典，除了原有的bbox/area_ratio/conf，还需要有
+            face_area_ratio(这个候选人的人脸检测框占画面面积比例，检测不到脸时应为0.0，
+            见compute_candidate_face_area_ratio())。没有这个字段的候选人.get()默认取0.0，
+            永远不会够格成为/挑战主用户。
+        face_area_threshold: 通常传FACE_AREA_THRESHOLD，是"人脸检测框占画面比例"的
+            最低门槛，不再是人体框的门槛(旧版的area_threshold)。
+        """
+        candidates = [p for p in persons if p.get("face_area_ratio", 0.0) > face_area_threshold]
 
         if self.primary_user is None:
             if candidates:
-                self.primary_user = max(candidates, key=lambda p: p["area_ratio"])
+                self.primary_user = max(candidates, key=lambda p: p["face_area_ratio"])
                 self.lost_since = None
                 self._reset_height_history()
                 self._push_height_sample(self.primary_user["bbox"], now)
             return self.primary_user
 
+        # 帧间身份延续：只看人体框IoU，不要求这一帧也检测到脸——短暂转头/低头
+        # 不应该丢失已经确立的主用户身份，"是否够格成为主用户"和"是不是同一个人"
+        # 是两件独立的事，见类文档说明。
         best_match = None
         best_iou = 0.0
         for p in persons:
@@ -874,7 +985,7 @@ class PrimaryUserTracker:
                 self.switch_candidate_since = None
                 self._reset_height_history()
                 if candidates:
-                    self.primary_user = max(candidates, key=lambda p: p["area_ratio"])
+                    self.primary_user = max(candidates, key=lambda p: p["face_area_ratio"])
                     self._push_height_sample(self.primary_user["bbox"], now)
                 return self.primary_user
             else:
@@ -884,8 +995,8 @@ class PrimaryUserTracker:
         for p in candidates:
             if p["bbox"] == self.primary_user["bbox"]:
                 continue
-            if p["area_ratio"] > self.primary_user["area_ratio"] * SWITCH_MARGIN:
-                if challenger is None or p["area_ratio"] > challenger["area_ratio"]:
+            if p["face_area_ratio"] > self.primary_user.get("face_area_ratio", 0.0) * SWITCH_MARGIN:
+                if challenger is None or p["face_area_ratio"] > challenger["face_area_ratio"]:
                     challenger = p
 
         if challenger is not None:
@@ -928,6 +1039,17 @@ def main():
     )
     face_landmarker = mp_vision.FaceLandmarker.create_from_options(face_landmarker_options)
 
+    # B.2主用户选择用的"候选人脸侦察"实例：IMAGE模式(无时序状态)，独立于上面
+    # VIDEO模式的face_landmarker，见compute_candidate_face_area_ratio()的说明。
+    face_scout_options = mp_vision.FaceLandmarkerOptions(
+        base_options=mp_tasks.BaseOptions(model_asset_path=FACE_LANDMARKER_MODEL_PATH),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        num_faces=1,
+        min_face_detection_confidence=FACE_MIN_DETECTION_CONFIDENCE,
+        min_face_presence_confidence=FACE_MIN_PRESENCE_CONFIDENCE,
+    )
+    face_scout_landmarker = mp_vision.FaceLandmarker.create_from_options(face_scout_options)
+
     gesture_recognizer_base_options = mp_tasks.BaseOptions(model_asset_path=GESTURE_RECOGNIZER_MODEL_PATH)
     gesture_recognizer_options = mp_vision.GestureRecognizerOptions(
         base_options=gesture_recognizer_base_options,
@@ -969,19 +1091,20 @@ def main():
         # release()的是真正当前生效的句柄，不是重连前那个已经释放过的旧对象。
         cap = _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                          hand_gesture_recognizer, occlusion_detector,
-                         face_landmarker, start_time)
+                         face_landmarker, face_scout_landmarker, start_time)
     except KeyboardInterrupt:
         print("检测到 Ctrl+C，正在退出...")
     finally:
         cap.release()
         cv2.destroyAllWindows()
         face_landmarker.close()
+        face_scout_landmarker.close()
         gesture_recognizer.close()
 
 
 def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
               hand_gesture_recognizer, occlusion_detector,
-              face_landmarker, start_time):
+              face_landmarker, face_scout_landmarker, start_time):
     prev_identity_version = tracker.identity_version  # 用于检测主用户身份是否发生了变化
     last_timestamp_ms = -1  # 用于保证喂给face_landmarker的时间戳严格递增
     last_state_print_time = 0.0  # 用于控制VisionState在控制台的打印频率，避免刷屏
@@ -1017,11 +1140,30 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             bbox = (x1, y1, x2, y2)
             area_ratio = compute_area_ratio(bbox, frame_width, frame_height)
             detection_conf = float(box.conf[0].item())
-            persons.append({"bbox": bbox, "area_ratio": area_ratio, "conf": detection_conf})
 
-        primary_user = tracker.update(persons, AREA_THRESHOLD, now)
+            # B.2主用户选择现在按人脸检测框占画面比例判定(见PrimaryUserTracker类文档)，
+            # AREA_THRESHOLD在这里只是一道预筛选：人体框太小/太远，明显不值得再花一次
+            # 人脸检测的算力，直接给0.0(永远不会够格)，省下这次侦察。
+            # 顺便保留face_bbox本身(不只是面积比例)，供下面的可视化画框用，避免
+            # 为了画框再调用一次人脸检测。
+            face_bbox = None
+            face_area_ratio = 0.0
+            if area_ratio > AREA_THRESHOLD:
+                face_bbox = detect_candidate_face_bbox(frame, bbox, face_scout_landmarker)
+                if face_bbox is not None:
+                    face_area_ratio = compute_area_ratio(face_bbox, frame_width, frame_height)
+
+            persons.append({
+                "bbox": bbox,
+                "area_ratio": area_ratio,
+                "face_bbox": face_bbox,
+                "face_area_ratio": face_area_ratio,
+                "conf": detection_conf,
+            })
+
+        primary_user = tracker.update(persons, FACE_AREA_THRESHOLD, now)
         distance_trend = tracker.get_distance_trend()
-        distance_level = tracker.get_distance_level(frame_height)
+        distance_level = tracker.get_distance_level()
 
         # ---------- B.8 遮挡摄像头检测：全画面上跑，独立于primary_user是否存在 ----------
         # (遮挡整个镜头时，人体检测本身也会失效，不能依赖裁剪区域，必须看全画面)
@@ -1099,6 +1241,21 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             color = (0, 0, 255) if is_primary else (0, 255, 0)
             thickness = 3 if is_primary else 1
             cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
+
+            if is_primary:
+                label_y = y1 - 10 if y1 - 10 > 10 else y1 + 20
+                cv2.putText(frame, "primary_user", (x1, label_y),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+
+            # 人脸检测框(B.2主用户选择现在按这个占比判定，见PrimaryUserTracker类文档)：
+            # 主用户的脸用黄色更醒目，其他候选人的脸(如果检测到)用青色，方便直观看出
+            # "谁的脸够格/不够格"。face_bbox为None代表这个候选人这一帧没检测到脸。
+            face_bbox = person.get("face_bbox")
+            if face_bbox is not None:
+                fx1, fy1, fx2, fy2 = [int(v) for v in face_bbox]
+                face_color = (0, 255, 255) if is_primary else (255, 255, 0)
+                face_thickness = 2 if is_primary else 1
+                cv2.rectangle(frame, (fx1, fy1), (fx2, fy2), face_color, face_thickness)
 
         primary_user_detected = primary_user is not None
         lost_status = ""

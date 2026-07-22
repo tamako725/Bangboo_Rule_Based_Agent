@@ -73,7 +73,13 @@ import time
 import cv2
 
 import line_b_dev as lb
-from decision_engine import RuleBasedDecisionEngine
+from decision_engine import (
+    RuleBasedDecisionEngine,
+    E_BASELINE, U_BASELINE, I_BASELINE,
+    E_HYSTERESIS_UP, E_HYSTERESIS_DOWN,
+    U_HYSTERESIS_UP, U_HYSTERESIS_DOWN,
+    I_HYSTERESIS_UP, I_HYSTERESIS_DOWN,
+)
 
 AUDIO_STATE_FILE_PATH = os.environ.get("BOMBU_AUDIO_STATE_PATH", "bombu_audio_state.json")
 DLINE_STATE_FILE_PATH = os.environ.get("BOMBU_DLINE_STATE_PATH", "bombu_dline_state.json")
@@ -240,6 +246,17 @@ def main():
     )
     face_landmarker = lb.mp_vision.FaceLandmarker.create_from_options(face_landmarker_options)
 
+    # B.2主用户选择用的"候选人脸侦察"实例：IMAGE模式(无时序状态)，独立于上面VIDEO模式
+    # 的face_landmarker，见line_b_dev.py compute_candidate_face_area_ratio()的说明。
+    face_scout_options = lb.mp_vision.FaceLandmarkerOptions(
+        base_options=lb.mp_tasks.BaseOptions(model_asset_path=lb.FACE_LANDMARKER_MODEL_PATH),
+        running_mode=lb.mp_vision.RunningMode.IMAGE,
+        num_faces=1,
+        min_face_detection_confidence=lb.FACE_MIN_DETECTION_CONFIDENCE,
+        min_face_presence_confidence=lb.FACE_MIN_PRESENCE_CONFIDENCE,
+    )
+    face_scout_landmarker = lb.mp_vision.FaceLandmarker.create_from_options(face_scout_options)
+
     gesture_recognizer_base_options = lb.mp_tasks.BaseOptions(
         model_asset_path=lb.GESTURE_RECOGNIZER_MODEL_PATH
     )
@@ -283,7 +300,7 @@ def main():
         # release()的是真正当前生效的句柄。
         cap = _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                          hand_gesture_recognizer, occlusion_detector,
-                         face_landmarker,
+                         face_landmarker, face_scout_landmarker,
                          decision_engine, audio_reader, dline_reader, start_time)
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
@@ -302,12 +319,13 @@ def main():
         cap.release()
         cv2.destroyAllWindows()
         face_landmarker.close()
+        face_scout_landmarker.close()
         gesture_recognizer.close()
 
 
 def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
               hand_gesture_recognizer, occlusion_detector,
-              face_landmarker,
+              face_landmarker, face_scout_landmarker,
               decision_engine, audio_reader, dline_reader, start_time):
     prev_identity_version = tracker.identity_version
     last_timestamp_ms = -1
@@ -340,11 +358,28 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             bbox = (x1, y1, x2, y2)
             area_ratio = lb.compute_area_ratio(bbox, frame_width, frame_height)
             detection_conf = float(box.conf[0].item())
-            persons.append({"bbox": bbox, "area_ratio": area_ratio, "conf": detection_conf})
 
-        primary_user = tracker.update(persons, lb.AREA_THRESHOLD, now)
+            # B.2主用户选择现在按人脸检测框占画面比例判定(见line_b_dev.py
+            # PrimaryUserTracker类文档)，lb.AREA_THRESHOLD在这里只是一道预筛选。
+            # 顺便保留face_bbox本身，供下面的可视化画框用，不用再检测一次脸。
+            face_bbox = None
+            face_area_ratio = 0.0
+            if area_ratio > lb.AREA_THRESHOLD:
+                face_bbox = lb.detect_candidate_face_bbox(frame, bbox, face_scout_landmarker)
+                if face_bbox is not None:
+                    face_area_ratio = lb.compute_area_ratio(face_bbox, frame_width, frame_height)
+
+            persons.append({
+                "bbox": bbox,
+                "area_ratio": area_ratio,
+                "face_bbox": face_bbox,
+                "face_area_ratio": face_area_ratio,
+                "conf": detection_conf,
+            })
+
+        primary_user = tracker.update(persons, lb.FACE_AREA_THRESHOLD, now)
         distance_trend = tracker.get_distance_trend()
-        distance_level = tracker.get_distance_level(frame_height)
+        distance_level = tracker.get_distance_level()
 
         # ---------- B.8 遮挡检测：全画面，独立于primary_user ----------
         person_present = len(persons) > 0
@@ -444,6 +479,20 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             thickness = 3 if is_primary else 1
             cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
 
+            if is_primary:
+                label_y = y1 - 10 if y1 - 10 > 10 else y1 + 20
+                cv2.putText(frame, "primary_user", (x1, label_y),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+
+            # 人脸检测框(B.2主用户选择现在按这个占比判定)：主用户的脸用黄色，
+            # 其他候选人的脸(如果检测到)用青色，方便看出"谁的脸够格"。
+            face_bbox = person.get("face_bbox")
+            if face_bbox is not None:
+                fx1, fy1, fx2, fy2 = [int(v) for v in face_bbox]
+                face_color = (0, 255, 255) if is_primary else (255, 255, 0)
+                face_thickness = 2 if is_primary else 1
+                cv2.rectangle(frame, (fx1, fy1), (fx2, fy2), face_color, face_thickness)
+
         primary_user_detected = primary_user is not None
         lost_status = ""
         if tracker.lost_since is not None:
@@ -456,32 +505,97 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         line3 = f"face_emotion={face_emotion}  eye_contact={eye_contact}"
         line4 = (f"speech_detected={audio_state['speech_detected']}  "
                  f"keyword={audio_state['keyword']}  "
-                 f"semantic_intent={audio_state['semantic_intent']}")
+                 f"semantic_intent={audio_state['semantic_intent']}  "
+                 f"speech_emotion={audio_state['speech_emotion']}")
+        # ASR转写文本，放在speech那一行下面，方便对照keyword/semantic_intent是从
+        # 哪句话判断出来的。文本可能很长，截断显示避免挤占后面的行。
+        raw_asr_text = audio_state.get("asr_text") or ""
+        ASR_TEXT_MAX_CHARS = 40
+        display_asr_text = (
+            raw_asr_text[:ASR_TEXT_MAX_CHARS] + "..."
+            if len(raw_asr_text) > ASR_TEXT_MAX_CHARS else raw_asr_text
+        )
+        line4b = f">>>   asr_text: {display_asr_text if display_asr_text else '(无)'}"
         line5 = (f"touch={touch_state['touch_type']}({touch_state['touch_area']})  "
                  f"posture={physical_state['body_posture']}  "
                  f"physical_state={physical_state['physical_state']}")
-        line6 = f">>> M={decision['M']}   action={decision['action_code']} ({decision['action_name']})"
+        line6 = (f">>> M={decision['M']}[{decision.get('m_reason', '?')}]   "
+                 f"action={decision['action_code']} ({decision['action_name']})")
         line7 = (f">>> E={decision['E']:5.1f}(bit={decision['E_bit']})   "
                  f"U={decision['U']:5.1f}(bit={decision['U_bit']})   "
                  f"I={decision['I']:5.1f}(bit={decision['I_bit']})")
+        # 基准值(静息基线)和迟滞双阈值(上阈值/下阈值)是decision_engine.py里的固定常量，
+        # 不随每帧变化，放在EUI数值这一行下面，方便对照当前E/U/I数值判断"离触发/离
+        # 回落还差多少"。
+        line7b = (f">>>   基准 E={E_BASELINE:.0f} U={U_BASELINE:.0f} I={I_BASELINE:.0f}   "
+                  f"阈值(上/下) E={E_HYSTERESIS_UP:.1f}/{E_HYSTERESIS_DOWN:.1f} "
+                  f"U={U_HYSTERESIS_UP:.1f}/{U_HYSTERESIS_DOWN:.1f} "
+                  f"I={I_HYSTERESIS_UP:.1f}/{I_HYSTERESIS_DOWN:.1f}")
         line8 = f">>> 已播放 {decision['duration_so_far']:.1f}s"
 
+        # EUI变化原因面板：E/U/I各占两行("氛围"一行 + "事件"一行)，固定6行，不随
+        # 内容多少变化面板高度。数据来自decision_engine.py
+        # EUIEngine._build_reasons_by_dimension()，跟第7行打印的E/U/I数值同一份计算，
+        # 只是拆开展示"这个数值现在是被什么东西撑起来的"：
+        #   氛围行：当前成立的持续型信号(比如primary_user_detected/eye_contact)，
+        #       数值是这一帧的target贡献量，注意这只是"目标值"的贡献——实际显示的
+        #       E/U/I是慢慢追向目标的(见_pursue_half_life)，条件一成立并不会瞬间跳变，
+        #       只有事件行(见下)才是真正的瞬间跳变。
+        #   事件行：还没衰减完的一次性刺激(巨响/关键词/手势/语义意图/情绪变化/
+        #       抱起晃动冲击感)，"余NN%"是这次触发对这个维度的效果，相对它自己
+        #       能达到的上限(ceiling)还剩多少百分比没有衰减回去。
+        MAX_ITEMS_PER_LINE = 3
+        reasons_by_dim = decision.get("eui_reasons_by_dimension") or {}
+
+        def _panel_line(dim, category, cn_label):
+            items = (reasons_by_dim.get(dim) or {}).get(category) or []
+            if not items:
+                text = "(无)"
+            else:
+                text = ", ".join(items[:MAX_ITEMS_PER_LINE])
+                if len(items) > MAX_ITEMS_PER_LINE:
+                    text += f" 等{len(items)}项"
+            return f"{dim} {cn_label}: {text}"
+
+        panel_lines = [
+            _panel_line("E", "ambient", "氛围"),
+            _panel_line("E", "impulse", "事件"),
+            _panel_line("U", "ambient", "氛围"),
+            _panel_line("U", "impulse", "事件"),
+            _panel_line("I", "ambient", "氛围"),
+            _panel_line("I", "impulse", "事件"),
+        ]
+
+        panel_bottom = 290 + 20 * len(panel_lines) + (30 if safety_state.get("is_triggered") else 10)
+
         overlay = frame.copy()
-        cv2.rectangle(overlay, (0, 0), (900, 300), (0, 0, 0), -1)
+        cv2.rectangle(overlay, (0, 0), (900, panel_bottom), (0, 0, 0), -1)
         cv2.addWeighted(overlay, 0.5, frame, 0.5, 0, frame)
 
         cv2.putText(frame, line1, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
         cv2.putText(frame, line2, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1)
         cv2.putText(frame, line3, (10, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 200, 255), 1)
         cv2.putText(frame, line4, (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 0), 1)
-        cv2.putText(frame, line5, (10, 125), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 150, 255), 1)
+        cv2.putText(frame, line4b, (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (180, 180, 180), 1)
+        cv2.putText(frame, line5, (10, 145), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 150, 255), 1)
         # 决策结果用更大字号、更显眼的颜色，跟上面的原始感知信号区分开
-        cv2.putText(frame, line6, (10, 165), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
-        cv2.putText(frame, line7, (10, 200), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
-        cv2.putText(frame, line8, (10, 230), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (150, 255, 150), 1)
+        cv2.putText(frame, line6, (10, 185), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
+        cv2.putText(frame, line7, (10, 220), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
+        cv2.putText(frame, line7b, (10, 242), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (180, 180, 180), 1)
+        cv2.putText(frame, line8, (10, 270), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (150, 255, 150), 1)
+
+        # 氛围行用偏蓝色、事件行用偏橙色，方便一眼区分两类来源
+        panel_colors = [
+            (150, 200, 255), (255, 220, 150),
+            (150, 200, 255), (255, 220, 150),
+            (150, 200, 255), (255, 220, 150),
+        ]
+        for idx, (panel_text, color) in enumerate(zip(panel_lines, panel_colors)):
+            cv2.putText(frame, panel_text, (10, 293 + idx * 20),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.48, color, 1)
 
         if safety_state.get("is_triggered"):
-            cv2.putText(frame, "!! SAFETY_OVERRIDE (跌落/安全事件) !!", (10, 260),
+            cv2.putText(frame, "!! SAFETY_OVERRIDE (跌落/安全事件) !!", (10, panel_bottom - 10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
         cv2.imshow("Bombu Live Demo", frame)
