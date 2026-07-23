@@ -37,7 +37,7 @@ def _write_message(stream, value):
     stream.flush()
 
 
-def run_stdio_worker(model_name, confidence):
+def run_stdio_worker(model_name, confidence, inference_imgsz):
     from ultralytics import YOLO
 
     model = YOLO(model_name)
@@ -45,7 +45,14 @@ def run_stdio_worker(model_name, confidence):
         frame = _read_message(sys.stdin.buffer)
         if frame is None:
             return
-        results = model(frame, classes=[0], conf=confidence, verbose=False, device="cpu")
+        results = model(
+            frame,
+            classes=[0],
+            conf=confidence,
+            verbose=False,
+            device="cpu",
+            imgsz=inference_imgsz,
+        )
         persons = []
         for box in results[0].boxes:
             x1, y1, x2, y2 = box.xyxy[0].tolist()
@@ -57,6 +64,8 @@ def run_stdio_worker(model_name, confidence):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: yolo_process_worker.py MODEL_NAME CONFIDENCE")
-    run_stdio_worker(sys.argv[1], float(sys.argv[2]))
+    if len(sys.argv) != 4:
+        raise SystemExit(
+            "usage: yolo_process_worker.py MODEL_NAME CONFIDENCE INFERENCE_IMGSZ"
+        )
+    run_stdio_worker(sys.argv[1], float(sys.argv[2]), int(sys.argv[3]))

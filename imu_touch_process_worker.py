@@ -153,9 +153,24 @@ def main():
 
     print("[D线进程] 串口已连接，开始监听触觉+姿态数据\n")
 
+    import serial
+
     try:
         while True:
-            raw_line = conn.readline()
+            try:
+                raw_line = conn.readline()
+            except (serial.serialutil.SerialException, OSError) as exc:
+                # 串口意外断开(USB线松动/设备拔出/被其他程序抢占等)，不让整个子进程
+                # 崩溃退出——跟line_d_dev.py独立运行时的处理方式一致，见
+                # ld.reconnect_serial_with_retry()的说明。
+                print(f"[{time.strftime('%H:%M:%S')}] [D线进程] 串口读取出错(设备可能被"
+                      f"拔出/线松了/被其他程序占用): {exc}")
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = ld.reconnect_serial_with_retry(SERIAL_PORT_OVERRIDE)
+                continue
             now = time.monotonic()
 
             if raw_line:

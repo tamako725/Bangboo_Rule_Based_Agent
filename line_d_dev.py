@@ -751,11 +751,40 @@ def open_serial_connection(port: Optional[str] = None):
     return conn
 
 
+def reconnect_serial_with_retry(port: Optional[str] = None):
+    """
+    串口意外断开(USB线松动/设备被拔出/供电异常/被其他程序抢占端口等)后，不断尝试
+    重新连接，而不是让调用方直接崩溃退出——实测中"摇一摇"这类测试很容易把USB线
+    晃松，一次瞬时断连不该导致整个D线进程/脚本挂掉、需要人工重新启动。
+
+    重试间隔指数退避(1s -> 2s -> 4s -> ... 封顶10s)，避免设备真的永久拔出时
+    还在疯狂重试刷屏；重新连上后会打印一条明确提示。
+
+    port为None时每次重试都会重新走一遍auto_detect_port()自动检测——如果设备是
+    拔出后重新插回，系统分配的端口号有可能变化，不能死认着断连前那个端口号硬等。
+    这个函数不会返回失败(只会不断重试)，只在收到KeyboardInterrupt时才会往外抛，
+    交给调用方处理退出。
+    """
+    wait_seconds = 1.0
+    while True:
+        time.sleep(wait_seconds)
+        try:
+            conn = open_serial_connection(port)
+            print(f"[{time.strftime('%H:%M:%S')}] 串口重连成功。\n")
+            return conn
+        except Exception as exc:
+            print(f"[{time.strftime('%H:%M:%S')}] 串口重连失败({exc})，"
+                  f"{wait_seconds:.0f}秒后重试...")
+            wait_seconds = min(wait_seconds * 2, 10.0)
+
+
 # ===========================================================================
 # 第三部分：主循环——自动连接串口，实时识别，打印事件
 # ===========================================================================
 
 def run_live(port: Optional[str] = None):
+    import serial
+
     conn = open_serial_connection(port)
     touch_recognizer = TouchPatternRecognizer()
     physical_tracker = PhysicalStateTracker()
@@ -765,7 +794,20 @@ def run_live(port: Optional[str] = None):
 
     try:
         while True:
-            raw_line = conn.readline()
+            try:
+                raw_line = conn.readline()
+            except (serial.serialutil.SerialException, OSError) as exc:
+                # 串口意外断开(USB线松动/设备拔出/被其他程序抢占等)，不直接崩溃退出，
+                # 关掉旧连接后自动重连，见reconnect_serial_with_retry()的说明。
+                print(f"\n[{time.strftime('%H:%M:%S')}] 串口读取出错(设备可能被拔出/"
+                      f"线松了/被其他程序占用): {exc}")
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = reconnect_serial_with_retry(port)
+                continue
+
             if not raw_line:
                 # readline超时（1秒内没有新数据），正常情况，继续等
                 continue
