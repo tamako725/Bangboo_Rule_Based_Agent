@@ -68,10 +68,12 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import cv2
 
+import bomb_diary
 import line_b_dev as lb
 import user_library
 from decision_engine import (
@@ -355,6 +357,10 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
     # 发现这个条件几乎不会成立，见下面友好度事件应用那段的详细说明。
     prev_friendliness_time = None
     prev_friendliness_user_id = None
+    diary_store = bomb_diary.DiaryEventStore()
+    diary_thread = None
+    diary_last_warning = 0.0
+    diary_last_snapshot_time = 0.0
 
     while True:
         ret, frame = cap.read()
@@ -613,6 +619,14 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 # 成空操作，见user_library.py模块文档。 ----------
                 for fired_key in decision.get("fired_stimuli", []):
                     user_lib.apply_friendliness_event(face_identifier.recognized_user_id, fired_key)
+                    if user_library.FRIENDLINESS_ENABLED and user_lib.enabled:
+                        try:
+                            diary_store.append_event(face_identifier.recognized_user_id, fired_key,
+                                {"E": decision["E"], "U": decision["U"], "I": decision["I"]}, now)
+                        except bomb_diary.DiaryError as exc:
+                            if now - diary_last_warning >= 10.0:
+                                print(f"[Diary] 事件记录失败（实时循环继续）：{exc}")
+                                diary_last_warning = now
 
                 # 熟悉度系数用的累计互动时长：只在"这一帧和上一帧是连续的同一个
                 # 已识别用户"时才累加中间的真实经过时间，见prev_friendliness_time
@@ -660,6 +674,43 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                        else "  ← 常见原因：DeepFace.represent()还没成功跑出一次结果，"
                             "看看有没有'人脸身份识别出错'的报错打印")
                 )
+
+        # 日记素材：正在发生有效交互时约每秒保存完整结构化快照；新刺激立即保存。
+        fired_stimuli = decision.get("fired_stimuli", [])
+        interaction_active = bool(
+            primary_user is not None
+            or audio_state.get("speech_detected") or audio_state.get("asr_text")
+            or touch_state.get("touch_detected")
+            or physical_state.get("physical_state") not in (None, "idle")
+            or physical_state.get("being_moved") or physical_state.get("shake_detected")
+            or safety_state.get("is_triggered") or fired_stimuli
+            or decision.get("M") not in (None, "M4")
+        )
+        if interaction_active and (fired_stimuli or now - diary_last_snapshot_time >= 1.0):
+            recognized_id = face_identifier.recognized_user_id
+            user_snapshot = None
+            if recognized_id is not None and primary_user is not None:
+                relation = user_lib.users.get(recognized_id, {})
+                friendly = relation.get("friendliness_score", user_library.FRIENDLINESS_BASELINE)
+                familiar = user_lib.familiarity_coefficient(recognized_id)
+                user_snapshot = {
+                    "user_id": recognized_id,
+                    "display_label": user_lib.display_label(recognized_id),
+                    "friendliness_score": friendly,
+                    "friendliness_tier": user_library.friendliness_tier_name(friendly),
+                    "familiarity_coefficient": familiar,
+                    "familiarity_tier": user_library.familiarity_tier_name(familiar),
+                    "appearance_description": relation.get("appearance_description", ""),
+                }
+            try:
+                diary_store.append_interaction(
+                    vision_state, audio_state, touch_state, safety_state,
+                    physical_state, decision, user=user_snapshot, timestamp=now)
+                diary_last_snapshot_time = now
+            except bomb_diary.DiaryError as exc:
+                if now - diary_last_warning >= 10.0:
+                    print(f"[Diary] 交互快照记录失败（实时循环继续）：{exc}")
+                    diary_last_warning = now
 
         if now - last_state_print_time >= 1.0:
             last_state_print_time = now
@@ -849,6 +900,20 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         cv2.imshow("Bombu Live Demo", frame)
 
         key = cv2.waitKey(1) & 0xFF
+        if key in (ord("d"), ord("D")):
+            if diary_thread is not None and diary_thread.is_alive():
+                print("[Diary] 正在生成，请勿重复提交")
+            else:
+                def _generate_today():
+                    from generate_diary import run
+                    print("[Diary] 开始后台生成今日日记...")
+                    try:
+                        code = run()
+                        print("[Diary] 生成成功" if code == 0 else f"[Diary] 未生成（退出码 {code}）")
+                    except Exception as exc:
+                        print(f"[Diary] 生成失败（实时循环继续）：{exc}")
+                diary_thread = threading.Thread(target=_generate_today, name="bombu-diary", daemon=True)
+                diary_thread.start()
         if key == ord("q") or key == 27:
             break
         try:

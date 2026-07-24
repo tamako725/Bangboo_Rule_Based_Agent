@@ -389,6 +389,8 @@ class UserLibrary:
             "friendliness_score": FRIENDLINESS_BASELINE,
             "friendliness_categories": {},
             "cumulative_interaction_seconds": 0.0,
+            # 与user_id绑定的稳定文字档案；日记只读此字段，不直接读取注册照片。
+            "appearance_description": "",
         }
         self._save()
         label = self.display_label(user_id)
@@ -438,8 +440,22 @@ class UserLibrary:
                 record["friendliness_categories"] = {}
                 record["cumulative_interaction_seconds"] = 0.0
                 changed = True
+            if "appearance_description" not in record:
+                record["appearance_description"] = ""
+                changed = True
         if changed:
             self._save()
+
+    def set_appearance_description(self, user_id, description):
+        """保存经确认的非敏感外观特征，供跨日稳定称呼；不在此处做图片推断。"""
+        if not self.enabled or user_id not in self.users:
+            return False
+        if not isinstance(description, str):
+            return False
+        description = " ".join(description.strip().split())[:200]
+        self.users[user_id]["appearance_description"] = description
+        self._save()
+        return True
 
     def display_label(self, user_id):
         """

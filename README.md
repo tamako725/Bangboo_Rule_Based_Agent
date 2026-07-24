@@ -33,7 +33,10 @@
 
 ```
 bombo-vision/
-├── bombu_live_demo.py          # 完整链路联调入口（B+C+D+E）
+├── bombu_live_demo.py          # 完整链路联调入口（B+C+D+E），macOS 日记采集入口
+├── bomb_diary.py               # 跨平台日记核心：采集、聚合、Prompt、API调用与原子保存
+├── generate_diary.py           # 日记命令行入口（手动生成/dry-run/覆盖）
+├── test_bomb_diary.py          # 日记存储、聚合、API容错与同日续写回归测试
 ├── line_b_dev.py                # 线路B：视觉感知（单独可运行）
 ├── line_c_dev.py                # 线路C：听觉感知（单独可运行）
 ├── line_d_dev.py                # 线路D：触觉/姿态感知（单独可运行，需要硬件）
@@ -57,6 +60,12 @@ bombo-vision/
 ├── test_emotion_recognizer.py   # B.6表情识别标签映射/阈值/平滑回归测试（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
 ├── test_occlusion_detector.py   # B.8遮挡检测"人脸够格覆盖判定"回归测试（assert式，合成图像，不需要摄像头）
 ├── test_face_identifier.py      # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归测试（assert式，给DeepFace打桩控制返回值）
+├── diary/                       # 日记云机适配、设计文档与本地运行时目录
+│   ├── cloud_live_bridge.py     # 云机网页桥接入口（摄像头、麦克风、日记生成/查看）
+│   ├── browser_audio_worker.py  # 云机浏览器音频处理 worker
+│   ├── browser_dline_worker.py  # 云机浏览器 Web Serial D线 worker
+│   ├── DIARY_WORK_PLAN.md       # 日记功能原始工作计划
+│   └── DIARY_IMPLEMENTATION_SUMMARY_2026-07-24.md # 本轮实现与交接记录
 ├── VERSION                       # 当前版本号
 ├── yolov8n.pt / face_landmarker.task
 │                                 # 视觉模型文件，首次运行自动下载并缓存（已.gitignore）
@@ -172,6 +181,61 @@ BOMBU_D_LINE_PORT=/dev/cu.usbmodem1101 python bombu_live_demo.py
 ```
 
 按 `q` 退出（先点一下摄像头画面窗口再按），会自动把两个子进程一并关闭。
+按 `D` 可在后台生成今天的日记，慢速 API 不会阻塞摄像头循环。
+
+### 手动生成邦布日记
+
+日记功能以天为单位汇总邦布与用户的交互，由开源 Qwen 32B 或更大模型写成伊埃斯口吻的
+Markdown。它是非实时功能：采集阶段不调用大模型，需要时按 `D`、命令行或云机网页按钮手动生成。
+
+```bash
+pip install requests
+export BOMBU_LLM_BASE_URL="https://api.siliconflow.cn/v1"
+export BOMBU_LLM_API_KEY="你的密钥"
+export BOMBU_LLM_MODEL="Qwen/Qwen3-32B"
+export BOMBU_DIARY_TIMEZONE="Asia/Shanghai"
+
+python generate_diary.py --date 2026-07-24 --dry-run  # 只查看聚合数据和Prompt
+python generate_diary.py --date 2026-07-24            # 生成；同日已有日记时追加一段
+python generate_diary.py --date 2026-07-24 --overwrite # 明确重写整篇
+```
+
+模型须为开源 Qwen 32B 或更大版本。建议日记这种纯文本任务使用 `Qwen/Qwen3-32B`；无需使用
+VL 模型，也不会把照片传给模型。配置只从环境变量读取，本地 `diary/api_key.txt` 仅供开发者
+临时配置且已被 Git 忽略，代码不会自动读取它。
+
+日记数据分三层：
+
+- `diary/events/YYYY-MM-DD.jsonl`：边沿刺激事件及触发时的 E/U/I。
+- `diary/interactions/YYYY-MM-DD.jsonl`：完整结构化交互快照，包括视觉、ASR/intent/语音情绪、
+  触觉、安全状态、空间姿态、M/action、E/U/I、scene cue、reasons 和 `fired_stimuli`。不保存图片、
+  音频二进制、人脸 embedding；单日原始日志保留完整，生成时仅变化优先抽取最多 24 个关键时刻。
+- `diary/entries/YYYY-MM-DD.md`：最终日记。同一天可多次生成，默认按时间追加；`--overwrite` 才重写。
+
+人物身份不由大模型看图猜测。照片只在现有 `user_library.py` 人脸识别流程中使用；生成器根据稳定的
+`user_id` 从 `user_library/index.json` 读取 `display_label`、好感度、熟悉度和人工确认过的
+`appearance_description`。Prompt 要求第一次提到已识别用户时用标签或醒目外观特征消歧。
+仓库目前没有独立长期记忆模块，因此仅把目标日期之前最近三篇日记作为连续性参考，并把当天已写内容
+作为续写上下文；旧日记不能反向证明今天发生了某件事。
+
+质量处理采用“可靠生成优先”：首稿触发事实/风格规则时自动要求模型优化一次；第二稿只要非空就保存，
+避免因轻微措辞问题导致整天没有日记。网络错误、鉴权失败和空响应仍会明确报错。文件使用临时文件加
+`os.replace` 原子写入，降低中途失败损坏已有日记的风险。
+
+#### 云机运行与查看
+
+云机版本需要额外安装 `aiohttp`，然后在配置上述环境变量的同一终端运行：
+
+```bash
+pip install aiohttp
+python diary/cloud_live_bridge.py
+```
+
+打开映射出的 `6008` 端口，点击“开始摄像头/麦克风”积累交互；D线可通过浏览器 Web Serial 接入。
+网页可点击“生成今日日记”，并在页面中直接查看最新日记。云机代码仍复用仓库根目录的
+`bomb_diary.py`/`generate_diary.py`，只有浏览器设备桥接留在 `diary/`；macOS 本机继续由
+`bombu_live_demo.py` 采集并按 `D` 生成。更完整的设计与交接信息见
+[`diary/DIARY_IMPLEMENTATION_SUMMARY_2026-07-24.md`](diary/DIARY_IMPLEMENTATION_SUMMARY_2026-07-24.md)。
 
 #### 运行时会发生什么
 
@@ -238,6 +302,8 @@ result = engine.update(
   多待几秒就把真正的成员挤出库外。
 - **存储**：`user_library/index.json`（embedding+时间戳等元数据）+
   `user_library/photos/`（每个用户的注册照片），规模小，未引入数据库。
+- **日记人物描述**：每个用户记录可保存 `appearance_description`。该字段是经确认的文字档案，
+  日记用它稳定描述人物；生成阶段不会重新读取照片或让大模型猜外观。
 - **展示标签**：每个用户按注册顺序分配一个1~20的槽位号，画面上显示为
   `known01`~`known20`（叠加在主用户检测框左上角"primary_user"文字后面），不直接显示
   内部`user_id`。淘汰/删除用户腾出的槽位号会被下一个新用户复用，不会一直往后递增。
@@ -396,7 +462,7 @@ python test_occlusion_detector.py # B.8遮挡检测"看到够格的人脸就否�
 python test_face_identifier.py    # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归（assert式，给DeepFace打桩控制返回值/调用次数）
 ```
 
-九者都是手写脚本（不依赖 pytest/unittest），直接用 `python <file>.py` 运行即可。
+除日记测试使用标准库 `unittest` 外，上述测试均可直接按命令运行，不要求安装 pytest。
 
 ### 5. 硬件相关辅助脚本
 
@@ -418,6 +484,10 @@ M行为通道/动作编码，不直接驱动舵机，动作表现层需要自行
 | `BOMBU_D_LINE_PORT` | 自动检测 | 手动指定D线ESP32串口路径，自动检测选错设备时使用 |
 | `BOMBU_AUDIO_STATE_PATH` | `bombu_audio_state.json` | C线子进程与主进程交换状态的JSON文件路径 |
 | `BOMBU_DLINE_STATE_PATH` | `bombu_dline_state.json` | D线子进程与主进程交换状态的JSON文件路径 |
+| `BOMBU_LLM_BASE_URL` | 无 | OpenAI兼容的日记模型API地址 |
+| `BOMBU_LLM_API_KEY` | 无 | 日记模型API密钥，只通过环境变量配置 |
+| `BOMBU_LLM_MODEL` | 无 | Qwen 32B或更大模型的完整ID |
+| `BOMBU_DIARY_TIMEZONE` | 系统时区 | 日记分日与日期计算使用的IANA时区 |
 
 ---
 

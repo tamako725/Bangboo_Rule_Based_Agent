@@ -1,22 +1,47 @@
-# Python
+# Python / local environments
 __pycache__/
-*.pyc
+*.py[cod]
 venv/
+.venv/
+.pytest_cache/
+.mypy_cache/
 
-# 自动下载的模型缓存（首次运行自动获取，见 line_b_dev.py 顶部说明）
-face_landmarker.task
-pose_landmarker_lite.task
-gesture_recognizer.task
-yolov8n.pt
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+/secrets/
+/diary/api_key.txt
 
-# B.11用户库运行时数据（人脸照片+embedding，属于生物识别敏感信息，不应提交到仓库）
+# Auto-downloaded models and large local datasets
+/*.task
+/*.pt
+/*.pth
+/*.onnx
+/models/
+/model_cache/
+/data/
+/datasets/
+/downloads/
+
+# B.11 user library runtime data (photos + biometric embeddings)
 /user_library/
 
-# macOS
+# Diary runtime/user data; source code and design docs under diary/ remain tracked
+/diary/events/
+/diary/interactions/
+/diary/entries/
+
+# Process state, logs, screenshots and internal cloud smoke checks
+/bombu_audio_state.json
+/bombu_dline_state.json
+/bombu_*.log
+/image.png
+/diary/cloud_bridge_smoke_test.py
+
+# OS/editor-local files
 .DS_Store
-
-# 冗余压缩包备份（内容与已解压的 Bangboo_Head-main/ 目录重复）
-/Bangboo_Head-main.zip
-
-# Claude Code 本地配置（个人权限设置，不共享）
 .claude/settings.local.json
+
+# Redundant archive (same content as Bangboo_Head-main/)
+/Bangboo_Head-main.zip
