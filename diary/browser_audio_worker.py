@@ -96,5 +96,13 @@ def _load_cached_intent_model():
 lc.load_asr_model = _load_cached_asr_model
 lc.load_intent_model = _load_cached_intent_model
 
+# 浏览器WebAudio经过系统降噪/自动增益和重采样后，RMS通常明显低于本机sounddevice。
+# 只在浏览器适配进程降低起点门槛，不改变Mac/本机麦克风默认参数。两帧(约64ms)
+# 确认仍可过滤单帧脉冲噪声，同时比原96ms更不容易漏掉短句开头。
+lc.VAD_THRESHOLD = float(os.environ.get("BOMBU_BROWSER_VAD_THRESHOLD", "0.35"))
+lc.NEAR_FIELD_MIN_RMS = float(os.environ.get("BOMBU_BROWSER_NEAR_FIELD_MIN_RMS", "0.006"))
+lc.SPEECH_START_CONFIRM_FRAMES = int(os.environ.get("BOMBU_BROWSER_SPEECH_START_FRAMES", "2"))
+lc.MIN_ASR_AUDIO_SECONDS = float(os.environ.get("BOMBU_BROWSER_MIN_ASR_SECONDS", "0.20"))
+
 if __name__ == "__main__":
     runpy.run_path(os.path.join(ROOT, "audio_process_worker.py"), run_name="__main__")

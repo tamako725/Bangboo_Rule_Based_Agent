@@ -32,6 +32,7 @@
 
 import json
 import os
+import shutil
 import uuid
 
 import cv2
@@ -49,6 +50,10 @@ ENROLLMENT_MIN_PRIMARY_SECONDS = 30.0   # 连续成为主用户至少这么久�
 RECOGNITION_MODEL_NAME = "SFace"        # 轻量、速度快，20人闭集比对够用
 RECOGNITION_DISTANCE_METRIC = "cosine"
 RECOGNITION_MATCH_THRESHOLD = 0.593     # DeepFace对SFace+cosine的官方默认阈值，未实测校准
+# 注册是不可逆性更高的动作：同一人张嘴/大角度时可能略过正式识别阈值。只有至少
+# 两个既有样本都落在较宽阈值内才视为疑似重复，避免凭单个偶然近邻合并不同的人。
+ENROLLMENT_DUPLICATE_THRESHOLD = 0.72
+ENROLLMENT_DUPLICATE_MIN_SAMPLES = 2
 # 2026-07更新(第一次)：从1.0调到2.0秒，缓解卡顿——当时人脸身份识别每周期要跑
 # "centerface检测+SFace embedding"两次模型推理，且全部跑在主线程/视频渲染同一个
 # 循环里(不像C/D线是独立进程)，1Hz频率实测明显卡顿。
@@ -60,6 +65,21 @@ RECOGNITION_MATCH_THRESHOLD = 0.593     # DeepFace对SFace+cosine的官方默认
 # 已识别的身份本身也是"粘滞"的(见FaceIdentifier.reset()的说明)，不会因为
 # 确认慢一点就在画面上消失，如果之后又出现卡顿，这里是第一个可以往回调的地方。
 RECOGNITION_INFER_INTERVAL_SECONDS = 1.0
+# 2026-07修复："会话内身份锁定"不能等同于"本轮主用户会话永远不再换人"。
+# PrimaryUserTracker主要靠人体框IoU维持帧间追踪；当摄像头被移动到另一个人、而两人
+# 在画面中的人体框位置比较接近时，追踪器可能合理地把它看成同一条连续轨迹。这时若
+# FaceIdentifier第一次认出known01后就完全停止采纳后续人脸匹配结果，新同事头上也会
+# 一直显示known01，直到人体追踪超时或主动切换。
+#
+# 修复后的策略是"锁定期间继续复核，但需要连续多次一致证据才换人"：
+#   - 单次匹配到另一个user_id仍视为embedding噪声，不立即切换，保留原有抗抖动效果；
+#   - 连续达到下面次数都匹配到同一个不同结果，才确认换人；
+#   - None也算一种明确结果，因此连续确认当前脸不属于库内任何用户后，会清掉旧标签，
+#     不会把known01继续挂在陌生人头上。
+# 在默认1Hz推理频率下，3次大约需要2秒的持续反证（第一次到第三次之间两个间隔）。
+# 这里刻意使用"连续次数"而不是单独的秒数门槛：只有真正成功算出embedding并完成
+# match()的帧才算证据，卡顿、遮挡、脸太小导致的跳过不会误触发身份切换。
+RECOGNITION_SWITCH_CONFIRMATIONS = 3
 # 2026-07修复(第一版)：不能用"skip"。SFace这类人脸识别模型依赖"对齐"(按双眼位置
 # 把脸转正/裁到标准尺度)才能稳定出embedding，detector_backend="skip"会让DeepFace
 # 完全跳过检测+对齐，直接把我们自己框的裁剪区域(只是普通的矩形裁剪，双眼没有被
@@ -278,10 +298,16 @@ class UserLibrary:
     """
 
     def __init__(self, enabled=None, index_path=USER_LIBRARY_INDEX_PATH,
-                 photos_dir=USER_LIBRARY_PHOTOS_DIR):
+                 photos_dir=USER_LIBRARY_PHOTOS_DIR, appearances_dir=None, profiles_dir=None):
         self.enabled = FACE_ID_ENABLED if enabled is None else enabled
         self._index_path = index_path
         self._photos_dir = photos_dir
+        # 会面外观原图与embedding索引分开存储；自定义index_path的测试/工具默认也把
+        # appearances放到同一父目录，避免测试数据意外写进正式user_library目录。
+        self._appearances_dir = (appearances_dir if appearances_dir is not None else
+                                 os.path.join(os.path.dirname(index_path) or ".", "appearances"))
+        self._profiles_dir = (profiles_dir if profiles_dir is not None else
+                              os.path.join(os.path.dirname(index_path) or ".", "profiles"))
         self.users = {}  # user_id -> {embeddings, created_at, last_interaction_at, photo_path}
         if self.enabled:
             self._load()
@@ -360,6 +386,16 @@ class UserLibrary:
         self._save()
 
     # ---------- 注册新用户 ----------
+    def enrollment_duplicate(self, embedding):
+        if not self.enabled or embedding is None:return None,None
+        best_user=None;best_distance=None
+        for user_id,record in self.users.items():
+            distances=sorted(_cosine_distance(embedding,sample) for sample in record.get("embeddings",[]))
+            close=[d for d in distances if d<=ENROLLMENT_DUPLICATE_THRESHOLD]
+            if len(close)>=ENROLLMENT_DUPLICATE_MIN_SAMPLES and (best_distance is None or close[0]<best_distance):
+                best_user,best_distance=user_id,close[0]
+        return best_user,best_distance
+
     def enroll(self, embedding, face_crop_bgr, now):
         """
         注册一个新用户；超过MAX_LIBRARY_SIZE时先淘汰last_interaction_at最久远的一个。
@@ -367,6 +403,14 @@ class UserLibrary:
         """
         if not self.enabled or embedding is None:
             return None
+
+        duplicate_id,duplicate_distance=self.enrollment_duplicate(embedding)
+        if duplicate_id is not None:
+            self.add_embedding_sample(duplicate_id,embedding)
+            self.touch(duplicate_id,now)
+            print(f"[UserLibrary] 阻止重复注册：复用{self.display_label(duplicate_id)}"
+                  f"({duplicate_id})，distance={duplicate_distance:.4f}")
+            return duplicate_id
 
         if len(self.users) >= MAX_LIBRARY_SIZE:
             self._evict_oldest()
@@ -482,6 +526,14 @@ class UserLibrary:
                 os.remove(photo_path)
             except OSError:
                 pass
+        # LRU淘汰不仅删除注册大头照，也必须删除该身份的会面外观原图与比较缓存；
+        # 否则槽位复用后磁盘上会残留已经不在库内的生物识别/外观数据。
+        appearance_dir = os.path.join(self._appearances_dir, oldest_id)
+        if os.path.isdir(appearance_dir):
+            shutil.rmtree(appearance_dir, ignore_errors=True)
+        profile_dir = os.path.join(self._profiles_dir, oldest_id)
+        if os.path.isdir(profile_dir):
+            shutil.rmtree(profile_dir, ignore_errors=True)
         del self.users[oldest_id]
         print(f"[UserLibrary] 库已满，淘汰最久未交互用户 {oldest_id}")
 
@@ -495,6 +547,14 @@ class UserLibrary:
                 os.remove(photo_path)
             except OSError:
                 pass
+        # 人工删除是隐私/合规出口，必须连同新增的头部细节图、人体图和外观变化缓存
+        # 一并删除，不能只删人脸embedding和注册照后留下另一套可识别个人的数据。
+        appearance_dir = os.path.join(self._appearances_dir, user_id)
+        if os.path.isdir(appearance_dir):
+            shutil.rmtree(appearance_dir, ignore_errors=True)
+        profile_dir = os.path.join(self._profiles_dir, user_id)
+        if os.path.isdir(profile_dir):
+            shutil.rmtree(profile_dir, ignore_errors=True)
         del self.users[user_id]
         self._save()
         return True

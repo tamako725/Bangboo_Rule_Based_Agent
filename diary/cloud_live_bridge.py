@@ -105,6 +105,7 @@ def _patch_cv2():
 
 
 def _run_pipeline():
+    profile_process=None
     try:
         os.chdir(ROOT)
         sys.path.insert(0, str(ROOT))
@@ -114,7 +115,10 @@ def _run_pipeline():
         os.environ["OMP_NUM_THREADS"] = "1"
         os.environ["BOMBU_BROWSER_AUDIO_PORT"] = str(AUDIO_UDP_PORT)
         os.environ["BOMBU_BROWSER_DLINE_PORT"] = str(DLINE_UDP_PORT)
+        os.environ["BOMBU_PROFILE_WORKER_EXTERNAL"] = "1"
         _patch_cv2()
+        profile_worker=ROOT/"diary"/"profile_process_worker.py"
+        profile_process=subprocess.Popen([sys.executable,str(profile_worker)],env=dict(os.environ))
         STATE.pipeline_status = "加载视觉模型"
         import bombu_live_demo as demo
 
@@ -139,6 +143,11 @@ def _run_pipeline():
         STATE.pipeline_status = "联调异常"
         STATE.pipeline_error = f"{type(exc).__name__}: {exc}"
         print("[CloudBridge] pipeline failed:", STATE.pipeline_error, flush=True)
+    finally:
+        if profile_process is not None and profile_process.poll() is None:
+            profile_process.terminate()
+            try:profile_process.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:profile_process.kill()
 
 
 HTML = r'''<!doctype html>
@@ -151,11 +160,13 @@ button{padding:10px 16px;border:0;border-radius:8px;background:#238636;color:whi
 .card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:12px}.card h3{margin:0 0 10px}
 video,img{width:100%;aspect-ratio:16/9;background:#000;object-fit:contain;border-radius:8px}
 .diary-card{margin-top:14px}.diary-text{white-space:pre-wrap;line-height:1.8;font:16px system-ui,sans-serif;color:#f2eadf;background:#0d1117;padding:18px;border-radius:8px;min-height:80px}
+.subtitle{margin:12px 0;padding:12px 16px;border-radius:10px;background:#1f2937;color:#f8fafc;font-size:18px;min-height:26px}.subtitle.listening{border-left:4px solid #3fb950;color:#9be9a8}
 @media(max-width:800px){.grid{grid-template-columns:1fr}}
 </style></head><body><div class="wrap"><h1>邦布公网联调</h1>
 <div class="hint">点击开始后授权摄像头和麦克风。原始画面上传云机，处理结果从右侧返回。</div>
 <div class="bar"><button id="start">开始摄像头/麦克风</button><button id="serial">连接 ESP 串口</button><button id="diary">生成今日日记</button><button id="stop" class="stop">停止</button>
 <span class="pill" id="conn">未连接</span><span class="pill" id="serialStatus">ESP 未连接</span><span class="pill" id="status">等待后端</span></div>
+<div id="subtitle" class="subtitle">字幕：等待说话…</div>
 <div class="grid"><div class="card"><h3>浏览器原始输入</h3><video id="local" autoplay muted playsinline></video></div>
 <div class="card"><h3>邦布处理结果</h3><img id="result" src="/frame.jpg" alt="等待云端处理首帧"></div></div>
 <div class="card diary-card"><h3>伊埃斯的日记</h3><div id="diaryText" class="diary-text">还没有可读的日记。</div></div></div>
@@ -173,7 +184,7 @@ async function connectSerial(){if(!('serial' in navigator)){alert('当前浏览�
 async function loadDiary(){try{let r=await fetch('/diary/latest',{cache:'no-store'});if(r.status===404){$('diaryText').textContent='还没有可读的日记。';return}let j=await r.json();$('diaryText').textContent=j.content}catch(e){$('diaryText').textContent='读取日记失败：'+e.message}}
 async function generateDiary(){try{let r=await fetch('/diary/generate',{method:'POST'}),j=await r.json();if(!r.ok)throw new Error(j.error||'提交失败');$('status').textContent=j.status}catch(e){alert('日记生成失败：'+e.message)}}
 async function stop(){clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop());if(processor)processor.disconnect();if(source)source.disconnect();if(audioCtx)audioCtx.close();if(serialReader)await serialReader.cancel();if(serialPort)await serialPort.close();serialPort=null;$('serialStatus').textContent='ESP 未连接';if(ws)ws.close()}
-let lastDiaryStatus='';$('start').onclick=start;$('serial').onclick=connectSerial;$('diary').onclick=generateDiary;$('stop').onclick=stop;loadDiary();setInterval(async()=>{if(statusBusy)return;statusBusy=true;try{let s=await(await fetch('/status',{cache:'no-store'})).json();$('status').textContent=s.pipeline_status+' · 输入 '+s.input_frames+' / 输出 '+s.output_frames+' / 串口 '+s.serial_lines+(s.pipeline_error?' · '+s.pipeline_error:'')+' · 日记 '+s.diary_status+(s.diary_error?'('+s.diary_error+')':'');if(s.diary_status==='生成成功'&&lastDiaryStatus!==s.diary_status)loadDiary();lastDiaryStatus=s.diary_status;if(s.output_frames>0&&s.output_frames!==lastOutputSeq){lastOutputSeq=s.output_frames;$('result').src='/frame.jpg?seq='+s.output_frames}}catch(e){}finally{statusBusy=false}},500);
+let lastDiaryStatus='';$('start').onclick=start;$('serial').onclick=connectSerial;$('diary').onclick=generateDiary;$('stop').onclick=stop;loadDiary();setInterval(async()=>{if(statusBusy)return;statusBusy=true;try{let s=await(await fetch('/status',{cache:'no-store'})).json();$('status').textContent=s.pipeline_status+' · 输入 '+s.input_frames+' / 输出 '+s.output_frames+' / 音频 '+s.audio_packets+' / 串口 '+s.serial_lines+(s.pipeline_error?' · '+s.pipeline_error:'')+' · 日记 '+s.diary_status+(s.diary_error?'('+s.diary_error+')':'');let sub=$('subtitle');sub.classList.toggle('listening',!!s.speech_detected);sub.textContent=s.asr_text?'字幕：'+s.asr_text:(s.speech_detected?'正在聆听…':'字幕：等待说话…');if(s.diary_status==='生成成功'&&lastDiaryStatus!==s.diary_status)loadDiary();lastDiaryStatus=s.diary_status;if(s.output_frames>0&&s.output_frames!==lastOutputSeq){lastOutputSeq=s.output_frames;$('result').src='/frame.jpg?seq='+s.output_frames}}catch(e){}finally{statusBusy=false}},500);
 </script></body></html>'''
 
 
@@ -275,13 +286,24 @@ async def generate_diary_handler(_request):
     return web.json_response({"status": "日记生成任务已提交"}, status=202)
 
 
+def _browser_audio_public_state():
+    path=ROOT/"bombu_audio_state.json"
+    try:
+        payload=json.loads(path.read_text(encoding="utf-8"));state=payload.get("state") or {}
+        return {"speech_detected":bool(state.get("speech_detected")),
+                "asr_text":str(state.get("asr_text") or "")[:500]}
+    except (OSError,ValueError,TypeError,json.JSONDecodeError):
+        return {"speech_detected":False,"asr_text":""}
+
+
 async def status(_request):
+    audio_public=_browser_audio_public_state()
     return web.json_response({"pipeline_status": STATE.pipeline_status, "pipeline_error": STATE.pipeline_error,
                               "browser_connected": STATE.browser_connected, "input_frames": STATE.frame_seq,
                               "output_frames": STATE.output_seq, "audio_packets": STATE.audio_packets,
                               "serial_lines": STATE.serial_lines,
                               "diary_status": STATE.diary_status,
-                              "diary_error": STATE.diary_error})
+                              "diary_error": STATE.diary_error, **audio_public})
 
 
 async def on_startup(_app):

@@ -315,44 +315,80 @@ print("测试12通过：内外角取中点、offset换算子区域坐标都正�
 
 print()
 print("=" * 60)
-print("测试13(2026-07新增)：会话内锁定 —— 同一个主用户会话里，第一次成功匹配到"
-      "某个user_id后，后续即使match()换成返回别的user_id，也不应该覆盖，避免"
-      "known01/known02这类标签在同一个人持续在场时来回跳变")
+print("测试13(2026-07新增)：会话内抗抖动 —— 同一个主用户会话里，第一次成功匹配到"
+      "某个user_id后，单次不同结果不应该立即覆盖，避免known01/known02标签抖动")
 print("=" * 60)
 _FakeDeepFace.call_count = 0
 lib13 = FakeLibrary()
-lib13.match_fn = lambda embedding: ("known01_id", 0.55)  # 第一次匹配到known01
+lib13.match_fn = lambda embedding: ("known01_id", 0.55)
 fi13 = FaceIdentifier(lib13)
 now13 = 40000.0
 result13a = fi13.maybe_update(FAKE_FACE_CROP, now13)
-assert result13a == "known01_id", f"测试13失败：第一次应该匹配到known01_id，实际{result13a}"
-assert fi13.identity_locked is True, "测试13失败：成功匹配后应该锁定identity_locked=True"
+assert result13a == "known01_id"
+assert fi13.identity_locked is True
 
-# 没有reset()，模拟同一个会话里下一次推理——即使match()这次会返回另一个高度相似的
-# 库内条目(比如known01/known02本来就是同一个人被重复注册的两份)，也不应该被采纳
-lib13.match_fn = lambda embedding: ("known02_id", 0.56)  # 距离跟known01差不多接近
+# 单次不同匹配只是候选，不能立刻覆盖当前身份；候选embedding也不能写进known01。
+lib13.match_fn = lambda embedding: ("known02_id", 0.56)
 now13b = now13 + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
 result13b = fi13.maybe_update(FAKE_FACE_CROP, now13b)
-assert result13b == "known01_id", (
-    f"测试13失败：会话内已锁定，不应该被新的match()结果(known02_id)覆盖，实际{result13b}"
+assert result13b == "known01_id"
+assert fi13.last_embedding is None, (
+    "测试13失败：换人候选尚未确认时不能把当前embedding暴露给上层写入known01"
 )
-assert fi13.recognized_user_id == "known01_id", "测试13失败：锁定后recognized_user_id不应该变化"
-print("测试13通过：会话内锁定生效，没有在known01_id/known02_id之间跳变")
+print("测试13通过：单次不同结果没有切换，也没有污染known01的embedding")
 
 print()
 print("=" * 60)
-print("测试14：reset()清空锁定 —— identity_version变化后，下一次推理应该重新允许"
-      "match()结果生效(比如这次才是真的换人了)")
+print("测试14：持续复核确认换人 —— identity_version不变时，连续稳定匹配known02也应切换")
 print("=" * 60)
+result14 = result13b
+now14 = now13b
+for _ in range(user_library.RECOGNITION_SWITCH_CONFIRMATIONS - 1):
+    now14 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+    result14 = fi13.maybe_update(FAKE_FACE_CROP, now14)
+assert result14 == "known02_id", f"测试14失败：连续确认后实际为{result14}"
+assert fi13.identity_locked is True
+assert fi13.last_embedding is not None
+print("测试14通过：无需identity_version变化，连续确认后正确切换到known02")
+
+print()
+print("=" * 60)
+print("测试15：连续确认陌生人后清掉known标签；一次恢复当前身份会打断候选计数")
+print("=" * 60)
+lib13.match_fn = lambda embedding: (None, 0.80)
+now15 = now14 + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now15) == "known02_id"
+lib13.match_fn = lambda embedding: ("known02_id", 0.40)
+now15 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now15) == "known02_id"
+assert fi13.pending_identity_confirmations == 0
+
+lib13.match_fn = lambda embedding: (None, 0.80)
+result15 = "known02_id"
+for _ in range(user_library.RECOGNITION_SWITCH_CONFIRMATIONS):
+    now15 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+    result15 = fi13.maybe_update(FAKE_FACE_CROP, now15)
+assert result15 is None
+assert fi13.identity_locked is False
+print("测试15通过：偶发失败不闪烁，连续确认陌生人后正确清掉旧标签")
+
+print()
+print("=" * 60)
+print("测试16：reset()清空锁定和未完成的换人候选")
+print("=" * 60)
+lib13.match_fn = lambda embedding: ("known01_id", 0.40)
+now16 = now15 + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now16) == "known01_id"
+lib13.match_fn = lambda embedding: ("known02_id", 0.50)
+now16 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now16) == "known01_id"
+assert fi13.pending_identity_confirmations == 1
 fi13.reset()
-assert fi13.identity_locked is False, "测试14失败：reset()应该把identity_locked清空成False"
-now13c = now13b + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-result13c = fi13.maybe_update(FAKE_FACE_CROP, now13c)
-assert result13c == "known02_id", (
-    f"测试14失败：reset()之后应该重新允许match()结果生效，实际{result13c}"
-)
-assert fi13.identity_locked is True, "测试14失败：重新匹配成功后应该再次锁定"
-print("测试14通过：reset()之后正确重新裁决身份，并再次锁定")
+assert fi13.identity_locked is False
+assert fi13.pending_identity_confirmations == 0
+now16 += 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now16) == "known02_id"
+print("测试16通过：reset()后正确清空候选并立即重新裁决")
 
 print()
 print("=" * 60)

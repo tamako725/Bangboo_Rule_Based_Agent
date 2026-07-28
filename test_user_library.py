@@ -429,6 +429,26 @@ try:
 
     print()
     print("=" * 60)
+    print("测试21：注册前多样本重复保护 —— 表情变化越过正式阈值时仍复用旧身份")
+    print("=" * 60)
+    duplicate_index=os.path.join(tmp_dir,"duplicate_index.json")
+    duplicate_photos=os.path.join(tmp_dir,"duplicate_photos")
+    lib12=UserLibrary(enabled=True,index_path=duplicate_index,photos_dir=duplicate_photos)
+    base=np.zeros(128);base[0]=1.0
+    old_id=lib12.enroll(base,None,1.0)
+    lib12.add_embedding_sample(old_id,base);lib12.add_embedding_sample(old_id,base)
+    changed=np.zeros(128);changed[0]=0.32;changed[1]=(1-0.32**2)**0.5
+    self_match,distance=lib12.match(changed)
+    assert self_match is None and 0.593<distance<0.72
+    reused=lib12.enroll(changed,None,2.0)
+    assert reused==old_id and lib12.size()==1,"疑似同人应复用旧身份，不能新建known02"
+    stranger=np.zeros(128);stranger[2]=1.0
+    new_id=lib12.enroll(stranger,None,3.0)
+    assert new_id!=old_id and lib12.size()==2,"明显不同的人不能被宽松注册保护误合并"
+    print("测试21通过：多样本一致时阻止重复注册，明显不同的人仍正常注册")
+
+    print()
+    print("=" * 60)
     print("全部user_library测试通过")
     print("=" * 60)
 finally:

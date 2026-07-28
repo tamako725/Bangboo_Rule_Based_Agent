@@ -74,6 +74,7 @@ import time
 import cv2
 
 import bomb_diary
+import appearance_memory
 import line_b_dev as lb
 import user_library
 from decision_engine import (
@@ -221,6 +222,12 @@ def start_dline_subprocess():
     return subprocess.Popen([sys.executable, worker_path], env=env)
 
 
+def start_profile_subprocess():
+    """画像使用独立进程，网络请求/JSON处理/落盘绝不占用YOLO主线程。"""
+    worker_path=os.path.join(os.path.dirname(os.path.abspath(__file__)),"diary","profile_process_worker.py")
+    return subprocess.Popen([sys.executable,worker_path],env=dict(os.environ))
+
+
 def main():
     # 启动前清掉可能残留的旧状态文件，避免读到上一次运行遗留的过期数据
     for path in (AUDIO_STATE_FILE_PATH, DLINE_STATE_FILE_PATH):
@@ -231,6 +238,10 @@ def main():
     audio_process = start_audio_subprocess()
     print("启动D线触觉/姿态子进程...")
     dline_process = start_dline_subprocess()
+    profile_process=None
+    if os.getenv("BOMBU_PROFILE_WORKER_EXTERNAL") != "1":
+        print("启动独立画像消费者进程...")
+        profile_process=start_profile_subprocess()
 
     # ---------- B线初始化(跟之前完全一致) ----------
     lb.ensure_face_landmarker_model()
@@ -278,6 +289,7 @@ def main():
         print("摄像头打不开，检查设备连接或索引号")
         audio_process.terminate()
         dline_process.terminate()
+        if profile_process is not None:profile_process.terminate()
         return
 
     tracker = lb.PrimaryUserTracker()
@@ -316,10 +328,11 @@ def main():
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
     finally:
-        print("正在关闭音频/触觉子进程...")
-        for proc in (audio_process, dline_process):
+        print("正在关闭音频/触觉/画像子进程...")
+        processes=(audio_process,dline_process)+((profile_process,) if profile_process is not None else ())
+        for proc in processes:
             proc.terminate()
-        for proc in (audio_process, dline_process):
+        for proc in processes:
             try:
                 proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
@@ -358,6 +371,13 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
     prev_friendliness_time = None
     prev_friendliness_user_id = None
     diary_store = bomb_diary.DiaryEventStore()
+    # B.14会面外观记忆：实时循环只选择/保存最佳头部图和人体图，不调用网络模型。
+    # 日记生成阶段才比较本次与上次会面，避免VLM延迟阻塞摄像头循环。
+    appearance_store = appearance_memory.AppearanceStore(
+        user_lib._appearances_dir,
+        enabled=(user_lib.enabled and appearance_memory.APPEARANCE_MEMORY_ENABLED),
+    )
+    appearance_sessions = appearance_memory.AppearanceSessionManager(appearance_store)
     diary_thread = None
     diary_last_warning = 0.0
     diary_last_snapshot_time = 0.0
@@ -455,6 +475,9 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         # ---------- B.5/B.6/B.7/B.9：只有主用户存在时才跑，B.8只剩遮挡摄像头状态 ----------
         face_detected = False
         cropped_display = None
+        # 保留本帧未画关键点的头部细节裁剪，供B.14外观会面选择最佳图。它不参与
+        # user_id裁决，也不会进入普通日记日志；身份处于换人候选期时不会保存。
+        face_only_crop = None
         face_emotion = "unknown"
         eye_contact = False
         head_pose = None
@@ -538,6 +561,21 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             if is_occluded:
                 gesture = "cover_camera"
             hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
+
+        # ---------- B.14：已确认身份的会面外观快照 ----------
+        # “已确认”不仅要求当前有recognized_user_id，还要求不处于换人候选期。
+        # 后一个门槛非常重要：刚把摄像头转向同事时，旧known标签会为抗抖动暂留约2秒，
+        # 这几帧绝不能写进旧用户的本次外观快照。
+        appearance_identity_confirmed = (
+            face_identifier.recognized_user_id is not None
+            and face_identifier.identity_locked
+            and not face_identifier.pending_identity_active
+        )
+        appearance_sessions.update(
+            face_identifier.recognized_user_id, appearance_identity_confirmed,
+            frame, primary_user["bbox"] if primary_user is not None else None,
+            face_only_crop, now,
+        )
 
         # ---------- B.10：汇总VisionState(直接复用line_b_dev的build_vision_state) ----------
         vision_state = lb.build_vision_state(
@@ -659,9 +697,11 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                     user_lib.touch(matched_user_id, now)
                     face_identifier.recognized_user_id = matched_user_id
                 else:
-                    user_lib.enroll(
+                    enrolled_user_id=user_lib.enroll(
                         face_identifier.last_embedding, face_identifier.last_face_crop, now
                     )
+                    if enrolled_user_id is not None:
+                        face_identifier.recognized_user_id=enrolled_user_id
                 enrollment_tracker.mark_decided()
             else:
                 enrollment_blocked_reason = (
@@ -922,6 +962,9 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         except cv2.error:
             break
 
+    # 正常按q/关闭窗口退出时把当前会面标记完成。进程被强制杀死时，已经逐次原子
+    # 保存的active快照仍可供日记使用，不会因没有走到这里而整次丢失。
+    appearance_sessions.close()
     # 把最终在用的cap对象(可能中途重连过)返回给调用方，见main()里的说明
     return cap
 

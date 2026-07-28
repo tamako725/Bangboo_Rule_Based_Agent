@@ -14,8 +14,9 @@ B.11用户库管理小工具：列出/删除已注册用户。
     python manage_user_library.py --remove user_cf282baa  # 也接受原始user_id
     python manage_user_library.py --remove known01 --yes  # 跳过确认提示，直接删除
 
-删除操作会连同用户的照片文件一起删掉(user_library.UserLibrary.remove_user()内部
-处理)，且是不可逆的——脚本默认会要求二次确认，除非传了--yes。
+删除操作会连同用户的照片、会面外观和长期画像一起删掉
+(user_library.UserLibrary.remove_user()内部处理)，且是不可逆的——脚本默认会要求
+二次确认，除非传了--yes。
 
 注意：这里显式传enabled=True构造UserLibrary，不依赖user_library.FACE_ID_ENABLED
 这个运行时开关——即使主程序里B.11被临时关闭了，这个管理工具仍然应该能正常读写
@@ -111,7 +112,7 @@ def remove_user(lib, target, skip_confirm):
     label = lib.display_label(user_id) or "(无标签)"
     if not skip_confirm:
         answer = input(f"确定要删除 {label} (user_id={user_id}) 吗？这个操作不可逆，"
-                        f"照片文件也会一起删掉。输入yes确认: ")
+                        f"注册照、会面外观图、比较记录和长期画像也会一起删掉。输入yes确认: ")
         if answer.strip().lower() != "yes":
             print("已取消，没有做任何改动。")
             return False

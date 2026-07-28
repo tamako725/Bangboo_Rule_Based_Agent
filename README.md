@@ -36,7 +36,12 @@ bombo-vision/
 ├── bombu_live_demo.py          # 完整链路联调入口（B+C+D+E），macOS 日记采集入口
 ├── bomb_diary.py               # 跨平台日记核心：采集、聚合、Prompt、API调用与原子保存
 ├── generate_diary.py           # 日记命令行入口（手动生成/dry-run/覆盖）
-├── test_bomb_diary.py          # 日记存储、聚合、API容错与同日续写回归测试
+├── user_profile.py             # 长期画像账本、提取验证和日记相关记忆检索
+├── profile_updater.py          # 画像独立逐日游标、失败重试和幂等消费
+├── manage_user_profiles.py     # 画像查看、候选查看和事实停用工具
+├── test_bomb_diary.py          # 日记存储、增量、重复保护和生成回归测试
+├── test_user_profile.py        # 画像存储、提取验证和敏感边界测试
+├── test_profile_updater.py     # 画像独立游标、即时触发和重试测试
 ├── line_b_dev.py                # 线路B：视觉感知（单独可运行）
 ├── line_c_dev.py                # 线路C：听觉感知（单独可运行）
 ├── line_d_dev.py                # 线路D：触觉/姿态感知（单独可运行，需要硬件）
@@ -60,12 +65,15 @@ bombo-vision/
 ├── test_emotion_recognizer.py   # B.6表情识别标签映射/阈值/平滑回归测试（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
 ├── test_occlusion_detector.py   # B.8遮挡检测"人脸够格覆盖判定"回归测试（assert式，合成图像，不需要摄像头）
 ├── test_face_identifier.py      # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归测试（assert式，给DeepFace打桩控制返回值）
-├── diary/                       # 日记云机适配、设计文档与本地运行时目录
-│   ├── cloud_live_bridge.py     # 云机网页桥接入口（摄像头、麦克风、日记生成/查看）
+├── diary/                       # 云机设备适配、画像worker与本地运行时目录
+│   ├── cloud_live_bridge.py     # 云机网页桥接入口（摄像头、麦克风、字幕、日记）
 │   ├── browser_audio_worker.py  # 云机浏览器音频处理 worker
 │   ├── browser_dline_worker.py  # 云机浏览器 Web Serial D线 worker
-│   ├── DIARY_WORK_PLAN.md       # 日记功能原始工作计划
-│   └── DIARY_IMPLEMENTATION_SUMMARY_2026-07-24.md # 本轮实现与交接记录
+│   ├── profile_process_worker.py # 本机/云机共用的独立低优先级画像消费者
+│   └── llm_config.json          # 可提交的非密钥模型配置（只引用api_key.txt）
+├── docs/                        # 工作总结、设计记录和版本化技术文档
+│   ├── DIARY_PROFILE_TECHNICAL_VERSION_2026-07-28.md
+│   └── FULL_WORK_SUMMARY_2026-07-28.md
 ├── VERSION                       # 当前版本号
 ├── yolov8n.pt / face_landmarker.task
 │                                 # 视觉模型文件，首次运行自动下载并缓存（已.gitignore）
@@ -200,9 +208,11 @@ python generate_diary.py --date 2026-07-24            # 生成；同日已有日
 python generate_diary.py --date 2026-07-24 --overwrite # 明确重写整篇
 ```
 
-模型须为开源 Qwen 32B 或更大版本。建议日记这种纯文本任务使用 `Qwen/Qwen3-32B`；无需使用
-VL 模型，也不会把照片传给模型。配置只从环境变量读取，本地 `diary/api_key.txt` 仅供开发者
-临时配置且已被 Git 忽略，代码不会自动读取它。
+模型须为开源 Qwen 32B 或更大版本。仓库内的`diary/llm_config.json`提供云机直接启动时的
+默认服务地址、VL模型名和`api_key.txt`相对路径；`diary/api_key.txt`已被Git忽略，密钥正文不会
+进入配置文件或版本库。环境变量具有最高优先级，可逐项覆盖本地配置。当前默认使用支持图片的
+`Qwen/Qwen3-VL-32B-Instruct`，因此日记文本生成与B.14会面外观比较可以复用同一服务；如改用
+纯文本Qwen模型，应另外设置`BOMBU_APPEARANCE_VLM_*`供外观比较使用。
 
 日记数据分三层：
 
@@ -215,12 +225,29 @@ VL 模型，也不会把照片传给模型。配置只从环境变量读取，�
 人物身份不由大模型看图猜测。照片只在现有 `user_library.py` 人脸识别流程中使用；生成器根据稳定的
 `user_id` 从 `user_library/index.json` 读取 `display_label`、好感度、熟悉度和人工确认过的
 `appearance_description`。Prompt 要求第一次提到已识别用户时用标签或醒目外观特征消歧。
-仓库目前没有独立长期记忆模块，因此仅把目标日期之前最近三篇日记作为连续性参考，并把当天已写内容
-作为续写上下文；旧日记不能反向证明今天发生了某件事。
+长期连续性由两层信息组成：目标日期之前最近三篇日记只用于理解关系延续；独立画像消费者从用户明确
+ASR自述中维护可溯源事实账本。日记只检索与本轮话题相关的少量有效画像，不读取整份档案，也不能用旧
+日记或画像反向证明今天发生了某件事。
 
-质量处理采用“可靠生成优先”：首稿触发事实/风格规则时自动要求模型优化一次；第二稿只要非空就保存，
-避免因轻微措辞问题导致整天没有日记。网络错误、鉴权失败和空响应仍会明确报错。文件使用临时文件加
-`os.replace` 原子写入，降低中途失败损坏已有日记的风险。
+质量处理采用“事实安全优先”：首稿触发事实、风格或重复规则时自动要求模型优化一次；一般风格瑕疵允许
+二稿降级使用，但二稿若仍大段重复当天已有内容则硬拒绝保存。网络错误、鉴权失败、空响应和非法响应结构
+会明确报错。文件使用临时文件、`fsync` 和 `os.replace` 原子写入。
+
+#### 本机与云机兼容性
+
+共享核心位于仓库根目录。`bombu_live_demo.py` 是 macOS/Linux 本机入口，会直接打开
+`cv2.VideoCapture(0)`，并自动拉起本机麦克风 `audio_process_worker.py`、本机串口
+`imu_touch_process_worker.py` 和独立画像 `diary/profile_process_worker.py`。按 `D` 时调用同一个
+`generate_diary.py`。因此日记、画像、用户库、增量游标和数据格式不依赖浏览器或云端。
+
+`diary/cloud_live_bridge.py` 只在启动时把三个设备入口替换为浏览器适配：WebSocket 视频、WebAudio UDP
+和 Web Serial；它仍复用同一个 `bombu_live_demo.py` 主循环以及同一套日记/画像核心。浏览器专用 VAD
+参数只在 `browser_audio_worker.py` 中覆盖，不会改变本机 `sounddevice` 的默认参数。
+
+当前兼容性边界：代码语法、模块导入、进程启动/退出路径和自动化测试均已检查，但 2026-07-28 的集中联调
+发生在 Linux 云机。本轮修改尚未在真实 macOS 摄像头、PortAudio 麦克风和 ESP 串口上重新做端到端验收。
+因此结论是“架构与代码继续支持本机”，而不是“今天已经完成本机硬件实测”。首次拉回本机后建议先运行
+`predownload_models.py`，再执行 `python bombu_live_demo.py` 做一次硬件回归。
 
 #### 云机运行与查看
 
@@ -233,9 +260,10 @@ python diary/cloud_live_bridge.py
 
 打开映射出的 `6008` 端口，点击“开始摄像头/麦克风”积累交互；D线可通过浏览器 Web Serial 接入。
 网页可点击“生成今日日记”，并在页面中直接查看最新日记。云机代码仍复用仓库根目录的
-`bomb_diary.py`/`generate_diary.py`，只有浏览器设备桥接留在 `diary/`；macOS 本机继续由
-`bombu_live_demo.py` 采集并按 `D` 生成。更完整的设计与交接信息见
-[`diary/DIARY_IMPLEMENTATION_SUMMARY_2026-07-24.md`](diary/DIARY_IMPLEMENTATION_SUMMARY_2026-07-24.md)。
+`bomb_diary.py`/`generate_diary.py`，只有浏览器设备桥接是云机专用；macOS/Linux 本机继续由
+`bombu_live_demo.py` 采集并按 `D` 生成。完整算法、问题记录和版本演进见
+[`docs/DIARY_PROFILE_TECHNICAL_VERSION_2026-07-28.md`](docs/DIARY_PROFILE_TECHNICAL_VERSION_2026-07-28.md)，
+本轮工作记录见 [`docs/FULL_WORK_SUMMARY_2026-07-28.md`](docs/FULL_WORK_SUMMARY_2026-07-28.md)。
 
 #### 运行时会发生什么
 
@@ -244,7 +272,9 @@ python diary/cloud_live_bridge.py
   文件 `bombu_audio_state.json`（可用环境变量 `BOMBU_AUDIO_STATE_PATH` 改路径）。
 - **子进程2**（`imu_touch_process_worker.py`）：完整跑 `line_d_dev` 触觉/姿态流程，结果写入
   `bombu_dline_state.json`（可用环境变量 `BOMBU_DLINE_STATE_PATH` 改路径）。
-- 主进程每帧读取这两个JSON文件，把 视觉状态 + 听觉状态 + 触觉/姿态状态 一并喂给决策引擎，
+- **子进程3**（`diary/profile_process_worker.py`）：尾读新增交互并异步提取长期画像；模型延迟或失败
+  不进入视频、ASR、网页或日记同步调用栈。
+- 主进程每帧读取前两个设备状态JSON文件，把 视觉状态 + 听觉状态 + 触觉/姿态状态 一并喂给决策引擎，
   每秒在控制台打印一次汇总状态与决策结果（M通道、action_code、E/U/I数值）。
 - 启动初期会看到三个进程的初始化打印交替出现（属正常现象，摄像头窗口在B线自己初始化完
   即弹出，不需要等C线/D线都就绪）；D线串口连不上时子进程不会崩溃，只是触觉/姿态状态一直
@@ -307,16 +337,14 @@ result = engine.update(
 - **展示标签**：每个用户按注册顺序分配一个1~20的槽位号，画面上显示为
   `known01`~`known20`（叠加在主用户检测框左上角"primary_user"文字后面），不直接显示
   内部`user_id`。淘汰/删除用户腾出的槽位号会被下一个新用户复用，不会一直往后递增。
-- **会话内身份锁定(2026-07新增)**：同一个主用户会话(`tracker.identity_version`不变)
-  期间，`FaceIdentifier`只在第一次成功匹配到某个`user_id`时裁决一次身份，之后就锁定
-  显示这个结果，不会再被后续每个推理周期的新`match()`结果覆盖——避免同一个人因为
-  逐帧embedding的正常噪声，在两个高度相似的库内条目之间来回跳变(比如同一个人被
-  早期对齐bug重复注册成known01/known02，这两份embedding距当前脸都很近，每帧谁更近
-  一点纯属噪声)。只有identity_version变化(真的换人，或者被短暂追丢重新捕获)才会
-  重新打开一次裁决机会。**代价**：如果会话内第一次匹配恰好判断错误，会一直锁定在
-  错的结果上直到下一次identity_version变化——这也是为什么建议先用下面的管理工具
-  把库里因为历史bug产生的重复用户条目清理掉，从根上减少这种情况，而不是只依赖锁定
-  机制掩盖症状。
+- **会话内身份抗抖动与换人复核(2026-07新增，后续按实测修正)**：第一次成功匹配到
+  某个`user_id`后先锁定显示，单帧不同结果不会立即覆盖，避免同一个人因逐帧embedding
+  噪声在known01/known02之间来回跳变。锁定不再意味着永久停止裁决：每个身份推理周期
+  仍会执行`match()`；连续`RECOGNITION_SWITCH_CONFIRMATIONS`（默认3）次稳定匹配到
+  同一个不同用户后切换标签，连续3次未命中库内任何用户则清掉旧标签。这样即使移动
+  摄像头后新同事的人体框与旧框重叠、`tracker.identity_version`没有变化，也能在默认
+  1Hz推理下约2秒完成纠正。确认期间的新脸embedding不会追加进旧用户，避免污染人脸库；
+  任一次重新匹配到当前身份都会清空换人候选，保留对偶发误判的抗抖动能力。
 - **人工删除出口**：`UserLibrary.remove_user(user_id)`，不依赖LRU随时可调用；实际
   使用请用下面的`manage_user_library.py`命令行工具，不需要自己写代码调用。
 
@@ -339,7 +367,70 @@ USB摄像头/家用光照条件下能做到"猜出大概是谁"这类个性化�
 这套机制当成安全认证用；自动拍照涉及生物识别敏感信息，请只在明确告知/获得同意的场景
 下启用。
 
-### 3.6 友好度打分/熟悉度系数（B.12，可选）
+### 3.6 会面外观记忆与变化关注（B.14，可选）
+
+在原有B.11人脸身份识别之外，为已确认用户保存每次独立会面的最佳头部细节图和人体图，
+用于发现“同一个人和上次见面相比有什么变化”。身份仍然只由SFace人脸embedding决定；
+衣服、身材或全身图绝不用于注册、匹配或决定`user_id`。
+
+- **总开关**：`appearance_memory.APPEARANCE_MEMORY_ENABLED`（默认`True`）。B.11关闭时
+  本功能也随`UserLibrary.enabled=False`短路，不创建图片或目录。
+- **会面快照**：稳定识别到用户后，每秒最多采样一次，分别为未画关键点的头部细节裁剪
+  和主用户人体框评分，只保留本次会面中质量最高的候选。身份处于换人确认候选期时暂停
+  采集，避免新同事的外观写进旧用户。
+- **会面边界**：稳定切换到另一位用户、持续看不到已确认身份15秒、正常退出程序时结束
+  当前会面；程序强制终止时，逐次原子保存的`active`快照仍可用于之后的日记比较。
+- **存储**：`user_library/appearances/<user_id>/encounters/`，每次会面含
+  `face_detail.jpg`、`body.jpg`和`snapshot.json`。每位用户默认只保留最近5次会面；人工
+  删除或LRU淘汰用户时会连同这些原图和比较缓存一起删除。
+- **视觉比较时机**：实时视频线程不调用网络模型。生成日记时，比较目标日期最新会面与
+  紧邻的上一次会面，结果缓存为`comparison.json`。可用`BOMBU_APPEARANCE_VLM_BASE_URL`、
+  `BOMBU_APPEARANCE_VLM_API_KEY`、`BOMBU_APPEARANCE_VLM_MODEL`单独配置支持图片的
+  OpenAI兼容视觉模型；未设置时复用`BOMBU_LLM_*`，因此复用的日记模型必须支持图片。
+- **日记边界**：普通日记Prompt只接收经过白名单和置信度过滤的结构化变化，不接收原图。
+  允许发卡、发型、眼镜、耳饰、服装、鞋帽、包和明显配饰；禁止年龄、体重、肤色、性别、
+  健康、残疾、怀孕、种族、宗教、情绪或精神状态等敏感推断。看不清、遮挡或可能只是
+  光照/角度差异时不写。模型没有明确变化记录时，日记不得自行声称用户“换了”什么。
+
+这项功能的目标不是机械记录穿着，而是让伊埃斯自然表现出对熟悉用户变化的关注，例如在
+可靠比较确认后写“known01今天多戴了一枚黄色发卡”。它不要求每篇日记强行提及变化。
+
+### 3.7 长期用户画像（B.15，可选）
+
+`user_profile.py`在B.11确认“当前是谁”之后，从本轮新增ASR中积累用户明确自述的长期事实，
+例如喜好、工作、计划、重要经历和关系变化。画像不是一次生成的角色小传，而是随长期互动逐条
+增加、纠正和停用的证据账本。
+
+- **证据边界**：正式事实必须附有用户ASR原话、来源时间、`user_id`和置信度；不从外观、声音、
+  情绪、日记正文或模型常识反推用户属性。单次行为推测出的习惯只进入`candidates.jsonl`，不会
+  提供给日记。
+- **敏感边界**：健康、政治、宗教、性取向、民族、生物特征、残疾、怀孕、账号密码等类别禁止
+  自动长期收集。恋爱关系可以记录，但强制标记为敏感，只有本轮对话再次谈到人物名或关系话题时
+  才允许进入日记上下文，避免无关场景突然翻出用户的恋爱史。
+- **独立更新**：后台消费者约每0.5秒尾读一次新增交互；发现与上一条不同的新ASR后立即扫描，
+  有长期画像事实就写入，没有就跳过并推进独立逐日游标。它不依赖摄像头关闭或“生成日记”按钮；
+  失败时游标不推进并自动重试。
+- **安全清理**：日记和画像都消费完成之前不会删除对应原始日志；跨批次残留的同一句ASR会被过滤，
+  相同证据的失败重试也保持幂等。画像消费者运行在独立操作系统进程中，网页不读取其状态；
+  画像网络请求、解析失败或重试不会阻塞YOLO、ASR、网页请求或日记任务。
+- **存储**：`user_library/profiles/<user_id>/facts.jsonl`是追加式审计账本，
+  `current_profile.json`是可重建的当前视图，`candidates.jsonl`保存待观察线索。人工删除或LRU
+  淘汰用户时，画像目录会和注册照、会面外观一起删除。
+- **日记使用**：日记只接收与本轮ASR相关的少量生效事实，不接收整份用户画像，也不得把画像中
+  没有提供的内容写入当篇日记。长期事实用于理解今天发生的事，不用于机械罗列用户档案。
+
+可用独立管理工具检查证据、查看候选线索或停用误记事实：
+
+```bash
+python manage_user_profiles.py --show known01
+python manage_user_profiles.py --candidates known01
+python manage_user_profiles.py --delete-fact known01 fact_abcd1234
+```
+
+删除单条事实会追加可审计的删除事件，不会静默改写历史账本。主用户删除工具的确认提示也会明确
+说明长期画像将被一并删除。
+
+### 3.8 友好度打分/熟悉度系数（B.12，可选）
 
 给每个已注册用户（B.11用户库里的成员）维护一个长期的"友好度印象"（1.0~5.0，3.0为
 中立）和一个独立展示的"熟悉度系数"（1.0~1.5），代码都在`user_library.py`里，
@@ -409,7 +500,7 @@ USB摄像头/家用光照条件下能做到"猜出大概是谁"这类个性化�
   对应的档位名称；`bombu_live_demo.py`运行时1Hz调试面板里`[Friendliness]`
   那一行也会打印当前已识别用户的实时数值+档位名称。
 
-### 3.7 好感度调制EUI事件层响应（B.13，可选）
+### 3.9 好感度调制EUI事件层响应（B.13，可选）
 
 好感度不只是一个静态展示数字——用户设计：好感度偏离中立值(3.0)时，会反过来影响
 `decision_engine.py`事件层("刺激-习惯化-饱和"那套`STIMULUS_CEILINGS`机制)对
@@ -459,7 +550,8 @@ python test_user_library.py       # B.11用户库匹配/LRU淘汰/30s+M2注册�
 python test_fired_stimuli.py      # decision_engine.py fired_stimuli字段回归（B.12友好度打分复用的事件钩子，assert式）
 python test_emotion_recognizer.py # B.6表情识别标签映射/逐类阈值/多数投票平滑回归（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
 python test_occlusion_detector.py # B.8遮挡检测"看到够格的人脸就否决遮挡判定"回归（assert式，合成图像，不需要摄像头）
-python test_face_identifier.py    # B.11身份识别reset()粘滞行为+自对齐/skip路径+会话内身份锁定回归（assert式，给DeepFace打桩控制返回值/调用次数）
+python test_face_identifier.py    # B.11身份识别、连续确认换人和embedding污染防护
+python -m unittest test_bomb_diary.py test_profile_updater.py test_user_profile.py test_appearance_memory.py
 ```
 
 除日记测试使用标准库 `unittest` 外，上述测试均可直接按命令运行，不要求安装 pytest。
@@ -483,16 +575,28 @@ M行为通道/动作编码，不直接驱动舵机，动作表现层需要自行
 | --- | --- | --- |
 | `BOMBU_D_LINE_PORT` | 自动检测 | 手动指定D线ESP32串口路径，自动检测选错设备时使用 |
 | `BOMBU_AUDIO_STATE_PATH` | `bombu_audio_state.json` | C线子进程与主进程交换状态的JSON文件路径 |
+| `BOMBU_BROWSER_VAD_THRESHOLD` | `0.35` | 浏览器语音起点VAD门槛，越低越灵敏也越易误触发 |
+| `BOMBU_BROWSER_NEAR_FIELD_MIN_RMS` | `0.006` | 浏览器近场音量门槛 |
+| `BOMBU_BROWSER_SPEECH_START_FRAMES` | `2` | 浏览器起点连续确认帧数（每帧约32ms） |
+| `BOMBU_BROWSER_MIN_ASR_SECONDS` | `0.20` | 浏览器音频送入ASR的最短秒数 |
 | `BOMBU_DLINE_STATE_PATH` | `bombu_dline_state.json` | D线子进程与主进程交换状态的JSON文件路径 |
-| `BOMBU_LLM_BASE_URL` | 无 | OpenAI兼容的日记模型API地址 |
-| `BOMBU_LLM_API_KEY` | 无 | 日记模型API密钥，只通过环境变量配置 |
-| `BOMBU_LLM_MODEL` | 无 | Qwen 32B或更大模型的完整ID |
+| `BOMBU_LLM_CONFIG_PATH` | `diary/llm_config.json` | 非密钥模型配置文件；环境变量逐项优先 |
+| `BOMBU_LLM_BASE_URL` | 配置文件值 | OpenAI兼容的日记模型API地址 |
+| `BOMBU_LLM_API_KEY` | `api_key_file`内容 | 日记模型API密钥；环境变量优先，密钥文件被Git忽略 |
+| `BOMBU_LLM_MODEL` | 配置文件值 | Qwen 32B或更大模型的完整ID |
 | `BOMBU_DIARY_TIMEZONE` | 系统时区 | 日记分日与日期计算使用的IANA时区 |
 
 ---
 
 ## 已知限制
 
+- **本机回归状态**：共享代码继续支持 macOS/Linux 本机摄像头、`sounddevice` 麦克风和本地串口，
+  但 2026-07-28 的新增画像/日记联调主要在 Linux 云机完成；提交后仍需在目标 macOS 环境做一次完整硬件验收。
+- **日记稀疏数据幻觉**：当增量窗口只有稳定视觉快照、没有新ASR/触摸/事件时，当前32B模型仍可能
+  无视`NO_APPENDABLE_CONTENT`要求，把静默状态扩写成带时间、光线或意图推测的散文。现阶段Prompt已增强，
+  但尚未加入调用模型前的确定性可写性门控和完整的生成后事实校验，稀疏数据日记不能视为完全可靠。
+- **画像写入延迟**：画像在新ASR后立即由独立进程触发，但模型响应实测可能约55秒；后续ASR会在画像
+  进程中排队。该延迟不阻塞YOLO、ASR、网页或日记生成。
 - **C.3 关键词检测**（"邦布"/"伊艾斯"唤醒词）存在误触发，个别扩展变体词（如"帮助"）在
   日常对话中被误识别，尚待用真实误识别样本扩充/收紧匹配规则。
 - **`speech_directed_to_robot`**（判断说话是否针对机器人）本身仍是线路C的占位实现，

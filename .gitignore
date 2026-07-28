@@ -35,6 +35,7 @@ venv/
 # Process state, logs, screenshots and internal cloud smoke checks
 /bombu_audio_state.json
 /bombu_dline_state.json
+/diary/profile_consumer_state.json
 /bombu_*.log
 /image.png
 /diary/cloud_bridge_smoke_test.py

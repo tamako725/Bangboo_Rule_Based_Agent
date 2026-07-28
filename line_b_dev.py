@@ -687,6 +687,18 @@ class FaceIdentifier:
         # 末尾的详细说明——目的是解决"同一个人一直在场，但known01/known02这类标签
         # 每隔一个推理周期就来回跳变"的问题。
         self.identity_locked = False
+        # 2026-07修复：锁定期间如果复核结果持续反对当前身份，用这三个字段记录
+        # "连续匹配到了谁/连续几次"。pending_user_id允许为None（表示连续判成陌生人），
+        # 所以另设pending_identity_active区分"当前没有候选"和"候选恰好是None"。
+        self.pending_identity_active = False
+        self.pending_user_id = None
+        self.pending_identity_confirmations = 0
+
+    def _clear_pending_identity(self):
+        """清空锁定期间的换人候选。单独封装，避免多个分支漏清某个计数字段。"""
+        self.pending_identity_active = False
+        self.pending_user_id = None
+        self.pending_identity_confirmations = 0
 
     def reset(self):
         """
@@ -718,6 +730,7 @@ class FaceIdentifier:
         """
         self.last_infer_time = 0.0
         self.identity_locked = False
+        self._clear_pending_identity()
 
     def maybe_update(self, face_crop_bgr, now, eye_points=None):
         """
@@ -789,39 +802,57 @@ class FaceIdentifier:
             print(f"人脸身份识别出错(跳过这一次): {e}")
             return self.recognized_user_id
 
-        self.last_embedding = embedding
-        self.last_face_crop = face_crop_bgr.copy()
-
-        # 2026-07新增(会话内锁定)：如果本轮会话已经锁定过身份，这次推理算出的新
-        # embedding只更新last_embedding(供上层touch()/add_embedding_sample()用，
-        # 让库里这个用户的样本保持新鲜)，但不再用这次match()的结果覆盖
-        # recognized_user_id/last_match_distance。
+        # 2026-07新增(会话内锁定)，2026-07根据真实换人测试修正：
+        # 第一次成功匹配后仍然锁定身份，防止单帧embedding噪声让known01/known02
+        # 来回跳；但锁定期间不能停止match()，否则摄像头平移到另一个人、人体追踪
+        # 又因为框位置重叠而没有更新identity_version时，旧标签会永久残留。
         #
-        # 原因：修复前，每次成功推理都无条件用最新match()结果覆盖
-        # recognized_user_id——如果同一个人在库里因为历史原因存在两份高度相似的
-        # embedding聚类(比如早期对齐bug导致同一人被重复注册成known01/known02，
-        # 详见README已知限制里"detector_backend='skip'导致同一人被识别成两个
-        # 用户"那条)，两个聚类跟这个人当前真实embedding的距离会非常接近，每次
-        # 推理谁更近一点点纯粹取决于这一帧的噪声，导致识别结果在known01/known02
-        # 之间来回跳变——即使从头到尾都是同一个人、主用户从未真正切换过。
+        # 新规则是连续证据确认：一次不同结果只建立候选；连续
+        # RECOGNITION_SWITCH_CONFIRMATIONS次得到同一个不同结果才切换。只要中间重新
+        # 匹配到当前身份，或不同结果在两个候选之间变化，计数就清零/重新开始。
+        # user_id=None同样参与确认，用来在陌生人接手时清掉原known标签。
         #
-        # 现在的规则：本轮会话第一次成功匹配到某个user_id(非None)后就锁定，
-        # 后续推理不再改变显示结果，直到identity_version变化(reset()清空
-        # identity_locked)才重新打开裁决权——通常发生在真的换人，或者主用户
-        # 被短暂追丢又重新捕获的时候，两种情况都是合理的"重新确认一次身份"的
-        # 时机。代价：如果会话内第一次匹配恰好判断错误(比如库里确实存在同一人的
-        # 重复条目，第一次凑巧匹配到了"错的"那份)，会一直锁定在这个结果上，直到
-        # 下一次identity_version变化才有机会纠正——这也是为什么建议清理掉库里
-        # 因为早期bug产生的重复用户条目(用manage_user_library.py)，从根上减少
-        # 出现这种情况的概率，而不是只依赖锁定机制掩盖症状。
-        if self.identity_locked:
-            return self.recognized_user_id
-
+        # 数据边界也很重要：复核结果与当前身份不一致、但尚未确认换人的这几帧里，
+        # last_embedding必须清成None。bombu_live_demo.py会把last_embedding追加给
+        # recognized_user_id；若仍保留新同事的embedding，就会在确认期间污染known01
+        # 的样本，之后反而更容易把两个人混淆。只有匹配结果支持当前身份（或切换已经
+        # 正式确认）时，才把本帧embedding暴露给上层写库。
         user_id, distance = self.library.match(embedding)
         self.last_match_distance = distance
+
+        if self.identity_locked:
+            if user_id == self.recognized_user_id:
+                self._clear_pending_identity()
+                self.last_embedding = embedding
+                self.last_face_crop = face_crop_bgr.copy()
+                return self.recognized_user_id
+
+            self.last_embedding = None
+            self.last_face_crop = None
+            if self.pending_identity_active and user_id == self.pending_user_id:
+                self.pending_identity_confirmations += 1
+            else:
+                self.pending_identity_active = True
+                self.pending_user_id = user_id
+                self.pending_identity_confirmations = 1
+
+            if (self.pending_identity_confirmations
+                    >= user_library.RECOGNITION_SWITCH_CONFIRMATIONS):
+                self.recognized_user_id = user_id
+                # 切到另一个已注册用户后继续保持抗抖动锁定；确认是陌生人(None)后
+                # 暂时解锁，让随后任何一次可靠的库内命中都能及时建立新身份。
+                self.identity_locked = user_id is not None
+                self.last_embedding = embedding
+                self.last_face_crop = face_crop_bgr.copy()
+                self._clear_pending_identity()
+            return self.recognized_user_id
+
         self.recognized_user_id = user_id
+        self.last_embedding = embedding
+        self.last_face_crop = face_crop_bgr.copy()
         if user_id is not None:
             self.identity_locked = True
+        self._clear_pending_identity()
         return self.recognized_user_id
 
 
