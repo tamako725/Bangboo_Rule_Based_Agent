@@ -28,8 +28,10 @@ class FakeResponse:
 class FakeHTTP:
     def __init__(self, payload):
         self.payload = payload
+        self.kwargs = []
 
     def post(self, *args, **kwargs):
+        self.kwargs.append(kwargs)
         return FakeResponse(self.payload)
 
 
@@ -56,6 +58,19 @@ class UserProfileTest(unittest.TestCase):
         profile = json.loads((self.store.user_dir("user_demo") /
                               "current_profile.json").read_text(encoding="utf-8"))
         self.assertEqual(profile["fact_count"], 1)
+        self.assertEqual(profile["schema_version"], 2)
+        self.assertEqual(profile["categories"], {"preference": ["红茶"]})
+        self.assertNotIn("evidence", json.dumps(profile, ensure_ascii=False))
+
+    def test_compact_view_keeps_meaningful_predicate_and_deduplicates(self):
+        first=fact("小雨是我女朋友",category="relationship",predicate="当前女朋友")
+        first["object"]="小雨";self.store.append_fact("user_demo",first)
+        duplicate=fact("小雨确实是我女朋友",timestamp=101,category="relationship",predicate="当前女朋友")
+        duplicate["object"]="小雨";self.store.append_fact("user_demo",duplicate)
+        profile=self.store.materialize("user_demo")
+        self.assertEqual(profile["fact_count"],2)
+        self.assertEqual(profile["categories"]["relationship"],["当前女朋友：小雨"])
+        self.assertEqual(len(self.store.active_facts("user_demo")),2)
 
     def test_supersede_and_sensitive_retrieval(self):
         old_id, _ = self.store.append_fact(
@@ -88,8 +103,13 @@ class UserProfileTest(unittest.TestCase):
              "sensitivity": "normal", "diary_usage": "allowed",
              "supersedes_fact_ids": []}], "candidates": []}
         config = user_profile.ProfileExtractionConfig("https://example.test/v1", "key", "model")
+        http = FakeHTTP(payload)
         result = user_profile.update_profiles_from_daily_data(
-            data, self.lib, self.store, config, FakeHTTP(payload))
+            data, self.lib, self.store, config, http)
+        prompt = http.kwargs[0]["json"]["messages"][0]["content"]
+        self.assertIn("自动语音识别", prompt)
+        self.assertIn("‘不帮助’可能是‘邦布’", prompt)
+        self.assertIn("证据evidence必须逐字来自某条utterance", prompt)
         self.assertEqual(result["facts_added"], 2)
         facts = self.store.active_facts("user_demo")
         relationship = next(x for x in facts if x["category"] == "relationship")

@@ -1,8 +1,7 @@
 """
-测试脚本：验证FaceIdentifier.reset()的2026-07更新——reset()不再清空
-recognized_user_id/last_embedding/last_face_crop，只重置推理节流计时器，避免
-主用户短暂追丢(<LOST_TOLERANCE_SECONDS，tracker.identity_version也会跟着+1)
-后重新捕获到同一个人时，known标签闪烁消失(assert式，失败会抛异常)。
+测试脚本：验证FaceIdentifier采用即时身份切换策略。主用户轨迹变化、陌生人出现或
+识别失败时立即清空旧ID；命中另一个已知用户时立即切换，不让上一人的身份、
+embedding和外观记录污染当前人物(assert式，失败会抛异常)。
 
 对mediapipe/ultralytics/hsemotion_onnx打桩(不需要真的装这些重依赖)，但deepface
 这里用一个可控的桩类替换掉(而不是简单的object())，因为要验证maybe_update()
@@ -28,6 +27,16 @@ class _FakeDeepFace:
     represent_fn = staticmethod(lambda img: [{"embedding": [0.0]}])
     call_count = 0
     last_detector_backend = None
+    last_extract_backend = None
+
+    @classmethod
+    def extract_faces(cls, img_path, detector_backend=None, enforce_detection=None, align=None,
+                      expand_percentage=None, color_face=None, normalize_face=None):
+        cls.last_extract_backend = detector_backend
+        h, w = img_path.shape[:2]
+        return [{"face": img_path.copy(),
+                 "facial_area": {"x": 0, "y": 0, "w": w, "h": h},
+                 "confidence": 1.0}]
 
     @classmethod
     def represent(cls, img_path, model_name=None, detector_backend=None, enforce_detection=None):
@@ -93,30 +102,23 @@ print("测试1通过：正常匹配到user_a")
 
 print()
 print("=" * 60)
-print("测试1b：回归防护 —— detector_backend绝不能是'skip'(2026-07修复的bug：skip会"
-      "跳过对齐，导致同一个人被识别成两个不同用户，实测distance高达0.83~0.93)")
+print("测试1b：必须先用YuNet检测对齐，再以skip把对齐脸送入ArcFace")
 print("=" * 60)
-assert _FakeDeepFace.last_detector_backend != "skip", (
-    "测试1b失败：detector_backend又被改回'skip'了——这会导致SFace因为输入没有做"
-    "双眼对齐而产生不稳定的embedding，同一个人可能被识别成两个不同用户"
-)
-assert _FakeDeepFace.last_detector_backend == user_library.RECOGNITION_DETECTOR_BACKEND, (
-    f"测试1b失败：应该用user_library.RECOGNITION_DETECTOR_BACKEND"
-    f"({user_library.RECOGNITION_DETECTOR_BACKEND})，实际传的是{_FakeDeepFace.last_detector_backend}"
-)
-print(f"测试1b通过：detector_backend='{_FakeDeepFace.last_detector_backend}'，不是'skip'")
+assert _FakeDeepFace.last_extract_backend == user_library.RECOGNITION_DETECTOR_BACKEND
+assert _FakeDeepFace.last_detector_backend == "skip"
+print("测试1b通过：YuNet负责检测对齐，ArcFace只接收对齐脸")
 
 print()
 print("=" * 60)
-print("测试2：reset()不清空recognized_user_id/last_embedding，只重置推理节流计时器")
+print("测试2：reset()立即清空旧身份，并重置推理节流计时器")
 print("=" * 60)
 fi1.reset()
-assert fi1.recognized_user_id == "user_a", (
-    "测试2失败：reset()后recognized_user_id不应该被清空(这正是这次要修的闪烁问题)"
-)
-assert fi1.last_embedding is not None, "测试2失败：reset()后last_embedding也不应该被清空"
-assert fi1.last_infer_time == 0.0, "测试2失败：reset()应该把推理节流计时器清零"
-print("测试2通过：reset()保留了已识别的身份，只清空了推理节流计时器")
+assert fi1.recognized_user_id is None
+assert fi1.last_embedding is None
+assert fi1.last_face_crop is None
+assert fi1.identity_locked is False
+assert fi1.last_infer_time == 0.0
+print("测试2通过：reset()没有保留旧身份")
 
 print()
 print("=" * 60)
@@ -204,12 +206,10 @@ fi8 = FaceIdentifier(lib8)
 fake_eye_points = ((4.0, 8.0), (12.0, 8.0))  # 双眼已经水平(左右y相同)，方便验证
 result8 = fi8.maybe_update(FAKE_FACE_CROP, 20000.0, eye_points=fake_eye_points)
 assert result8 == "user_c", f"测试8失败：期望user_c，实际{result8}"
-assert _FakeDeepFace.last_detector_backend == "skip", (
-    f"测试8失败：传入eye_points时应该用detector_backend='skip'(已经自己对齐过)，"
-    f"实际是{_FakeDeepFace.last_detector_backend}"
-)
+assert _FakeDeepFace.last_extract_backend == user_library.RECOGNITION_DETECTOR_BACKEND
+assert _FakeDeepFace.last_detector_backend == "skip"
 assert _FakeDeepFace.call_count == 1, "测试8失败：应该恰好调用了一次DeepFace.represent()"
-print("测试8通过：传入eye_points时正确走skip路径，没有多余的centerface调用")
+print("测试8通过：有无eye_points都统一走YuNet检测对齐后再送ArcFace")
 
 print()
 print("=" * 60)
@@ -222,10 +222,8 @@ lib9.match_fn = lambda embedding: ("user_d", 0.05)
 fi9 = FaceIdentifier(lib9)
 result9 = fi9.maybe_update(FAKE_FACE_CROP, 30000.0, eye_points=None)
 assert result9 == "user_d", f"测试9失败：期望user_d，实际{result9}"
-assert _FakeDeepFace.last_detector_backend == user_library.RECOGNITION_DETECTOR_BACKEND, (
-    f"测试9失败：eye_points缺失时应该退回centerface兜底，实际是"
-    f"{_FakeDeepFace.last_detector_backend}"
-)
+assert _FakeDeepFace.last_extract_backend == user_library.RECOGNITION_DETECTOR_BACKEND
+assert _FakeDeepFace.last_detector_backend == "skip"
 print(f"测试9通过：eye_points缺失时正确退回'{_FakeDeepFace.last_detector_backend}'兜底")
 
 print()
@@ -315,80 +313,53 @@ print("测试12通过：内外角取中点、offset换算子区域坐标都正�
 
 print()
 print("=" * 60)
-print("测试13(2026-07新增)：会话内抗抖动 —— 同一个主用户会话里，第一次成功匹配到"
-      "某个user_id后，单次不同结果不应该立即覆盖，避免known01/known02标签抖动")
+print("测试13：命中另一个已知用户时立即切换")
 print("=" * 60)
 _FakeDeepFace.call_count = 0
 lib13 = FakeLibrary()
-lib13.match_fn = lambda embedding: ("known01_id", 0.55)
+lib13.match_fn = lambda embedding: ("known01_id", 0.40)
 fi13 = FaceIdentifier(lib13)
 now13 = 40000.0
-result13a = fi13.maybe_update(FAKE_FACE_CROP, now13)
-assert result13a == "known01_id"
+assert fi13.maybe_update(FAKE_FACE_CROP, now13) == "known01_id"
+lib13.match_fn = lambda embedding: ("known02_id", 0.45)
+now13 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now13) == "known02_id"
+assert fi13.recognized_user_id == "known02_id"
 assert fi13.identity_locked is True
-
-# 单次不同匹配只是候选，不能立刻覆盖当前身份；候选embedding也不能写进known01。
-lib13.match_fn = lambda embedding: ("known02_id", 0.56)
-now13b = now13 + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-result13b = fi13.maybe_update(FAKE_FACE_CROP, now13b)
-assert result13b == "known01_id"
-assert fi13.last_embedding is None, (
-    "测试13失败：换人候选尚未确认时不能把当前embedding暴露给上层写入known01"
-)
-print("测试13通过：单次不同结果没有切换，也没有污染known01的embedding")
+assert fi13.pending_identity_active is False
+print("测试13通过：一次有效结果就切换到known02")
 
 print()
 print("=" * 60)
-print("测试14：持续复核确认换人 —— identity_version不变时，连续稳定匹配known02也应切换")
+print("测试14：检测到陌生人时立即清空旧ID")
 print("=" * 60)
-result14 = result13b
-now14 = now13b
-for _ in range(user_library.RECOGNITION_SWITCH_CONFIRMATIONS - 1):
-    now14 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-    result14 = fi13.maybe_update(FAKE_FACE_CROP, now14)
-assert result14 == "known02_id", f"测试14失败：连续确认后实际为{result14}"
-assert fi13.identity_locked is True
+lib13.match_fn = lambda embedding: (None, 0.80)
+now13 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now13) is None
+assert fi13.recognized_user_id is None
+assert fi13.identity_locked is False
 assert fi13.last_embedding is not None
-print("测试14通过：无需identity_version变化，连续确认后正确切换到known02")
+print("测试14通过：陌生人没有继承known02")
 
 print()
 print("=" * 60)
-print("测试15：连续确认陌生人后清掉known标签；一次恢复当前身份会打断候选计数")
+print("测试15：旧用户重新出现时直接恢复旧ID，不进入新用户流程")
 print("=" * 60)
-lib13.match_fn = lambda embedding: (None, 0.80)
-now15 = now14 + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-assert fi13.maybe_update(FAKE_FACE_CROP, now15) == "known02_id"
-lib13.match_fn = lambda embedding: ("known02_id", 0.40)
-now15 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-assert fi13.maybe_update(FAKE_FACE_CROP, now15) == "known02_id"
-assert fi13.pending_identity_confirmations == 0
-
-lib13.match_fn = lambda embedding: (None, 0.80)
-result15 = "known02_id"
-for _ in range(user_library.RECOGNITION_SWITCH_CONFIRMATIONS):
-    now15 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-    result15 = fi13.maybe_update(FAKE_FACE_CROP, now15)
-assert result15 is None
-assert fi13.identity_locked is False
-print("测试15通过：偶发失败不闪烁，连续确认陌生人后正确清掉旧标签")
+lib13.match_fn = lambda embedding: ("known01_id", 0.35)
+now13 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
+assert fi13.maybe_update(FAKE_FACE_CROP, now13) == "known01_id"
+assert fi13.identity_locked is True
+print("测试15通过：旧用户回来后恢复known01")
 
 print()
 print("=" * 60)
-print("测试16：reset()清空锁定和未完成的换人候选")
+print("测试16：没有有效人脸时立即清空旧ID")
 print("=" * 60)
-lib13.match_fn = lambda embedding: ("known01_id", 0.40)
-now16 = now15 + FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-assert fi13.maybe_update(FAKE_FACE_CROP, now16) == "known01_id"
-lib13.match_fn = lambda embedding: ("known02_id", 0.50)
-now16 += FACE_ID_INFER_INTERVAL_SECONDS + 0.1
-assert fi13.maybe_update(FAKE_FACE_CROP, now16) == "known01_id"
-assert fi13.pending_identity_confirmations == 1
-fi13.reset()
+assert fi13.maybe_update(None, now13 + 0.1) is None
+assert fi13.recognized_user_id is None
+assert fi13.last_embedding is None
 assert fi13.identity_locked is False
-assert fi13.pending_identity_confirmations == 0
-now16 += 0.1
-assert fi13.maybe_update(FAKE_FACE_CROP, now16) == "known02_id"
-print("测试16通过：reset()后正确清空候选并立即重新裁决")
+print("测试16通过：无脸帧不会保留上一人的ID")
 
 print()
 print("=" * 60)

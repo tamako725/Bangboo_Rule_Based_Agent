@@ -670,7 +670,7 @@ class FaceIdentifier:
     禁用时maybe_update()直接返回None，不跑任何DeepFace推理，没有额外开销。
 
     职责边界：这个类只负责"识别当前是谁"(降频跑embedding+比对)，不负责"要不要
-    注册新用户"——注册需要额外的"连续30s主用户+期间进过M2"门槛，这个决定权在
+    注册新用户"——注册需要额外的"连续10s主用户+期间进过M2"门槛，这个决定权在
     调用方(bombu_live_demo.py)手上，通过user_library.EnrollmentTracker判断后，
     再调用UserLibrary.enroll()，不属于这个类的职责，保持跟EmotionRecognizer一样
     "只算自己该算的信号，不替上层做决策"的分工方式。
@@ -729,6 +729,10 @@ class FaceIdentifier:
         详细说明)。
         """
         self.last_infer_time = 0.0
+        self.recognized_user_id = None
+        self.last_embedding = None
+        self.last_face_crop = None
+        self.last_match_distance = None
         self.identity_locked = False
         self._clear_pending_identity()
 
@@ -759,28 +763,62 @@ class FaceIdentifier:
         if not self.library.enabled:
             return None
         if face_crop_bgr is None or face_crop_bgr.size == 0:
-            return self.recognized_user_id
+            self.recognized_user_id = None
+            self.last_embedding = None
+            self.last_face_crop = None
+            self.identity_locked = False
+            self._clear_pending_identity()
+            return None
         if now - self.last_infer_time < FACE_ID_INFER_INTERVAL_SECONDS:
             return self.recognized_user_id
 
         self.last_infer_time = now
 
-        if eye_points is not None:
-            aligned_crop = align_face_by_eyes(face_crop_bgr, eye_points[0], eye_points[1])
-            represent_kwargs = dict(
-                img_path=aligned_crop,
-                model_name=user_library.RECOGNITION_MODEL_NAME,
-                detector_backend="skip",  # 已经自己对齐过了，不需要DeepFace再检测一次
-                enforce_detection=False,
-            )
-        else:
-            represent_kwargs = dict(
-                img_path=face_crop_bgr,
-                model_name=user_library.RECOGNITION_MODEL_NAME,
+        # 显式检测并对齐主脸。即使上游传入的是全身/半身画面，ArcFace也只会
+        # 看到对齐后的脸，不会把衣服、背景或构图编码进身份向量。
+        frame_h, frame_w = face_crop_bgr.shape[:2]
+        pad_y = max(12, int(frame_h * 0.20))
+        pad_x = max(12, int(frame_w * 0.20))
+        detection_input = cv2.copyMakeBorder(
+            face_crop_bgr, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_REFLECT_101
+        )
+        try:
+            detected_faces = DeepFace.extract_faces(
+                img_path=detection_input,
                 detector_backend=user_library.RECOGNITION_DETECTOR_BACKEND,
-                enforce_detection=False,  # 万一这个小裁剪图里检测器没找到脸，不抛异常、
-                                          # 退化成不对齐的效果，而不是整体崩溃
+                enforce_detection=True,
+                align=True,
+                expand_percentage=8,
+                color_face="bgr",
+                normalize_face=False,
             )
+        except Exception as e:
+            print(f"主脸检测失败(跳过这一次): {e}")
+            self.recognized_user_id = None
+            self.last_embedding = None
+            self.last_face_crop = None
+            self.identity_locked = False
+            self._clear_pending_identity()
+            return None
+        frame_h, frame_w = detection_input.shape[:2]
+        def _primary_face_score(item):
+            area = item.get("facial_area") or {}
+            w, h = float(area.get("w", 0)), float(area.get("h", 0))
+            cx = float(area.get("x", 0)) + w / 2.0
+            cy = float(area.get("y", 0)) + h / 2.0
+            dx = (cx - frame_w / 2.0) / max(frame_w / 2.0, 1.0)
+            dy = (cy - frame_h / 2.0) / max(frame_h / 2.0, 1.0)
+            centrality = max(0.0, 1.0 - 0.35 * min(1.0, (dx * dx + dy * dy) ** 0.5))
+            confidence = float(item.get("confidence", 0.0) or 0.0)
+            return w * h * centrality * (0.7 + 0.3 * confidence)
+        primary_face = max(detected_faces, key=_primary_face_score)
+        aligned_face = np.asarray(primary_face["face"])
+        represent_kwargs = dict(
+            img_path=aligned_face,
+            model_name=user_library.RECOGNITION_MODEL_NAME,
+            detector_backend="skip",
+            enforce_detection=False,
+        )
 
         try:
             results = DeepFace.represent(**represent_kwargs)
@@ -797,10 +835,14 @@ class FaceIdentifier:
             # 兜底路径时才可能触发(eye_points缺失那种情况)，正常的skip路径不会碰到，
             # 但保留这个判断不会有坏处。按"没检测到人脸"安静处理，不当成异常打印，
             # 避免刷屏；真正意外的报错(不是这个已知bug)仍然打印，方便排查。
-            if "boxes_np" in str(e):
-                return self.recognized_user_id
-            print(f"人脸身份识别出错(跳过这一次): {e}")
-            return self.recognized_user_id
+            if "boxes_np" not in str(e):
+                print(f"人脸身份识别出错(跳过这一次): {e}")
+            self.recognized_user_id = None
+            self.last_embedding = None
+            self.last_face_crop = None
+            self.identity_locked = False
+            self._clear_pending_identity()
+            return None
 
         # 2026-07新增(会话内锁定)，2026-07根据真实换人测试修正：
         # 第一次成功匹配后仍然锁定身份，防止单帧embedding噪声让known01/known02
@@ -820,40 +862,12 @@ class FaceIdentifier:
         user_id, distance = self.library.match(embedding)
         self.last_match_distance = distance
 
-        if self.identity_locked:
-            if user_id == self.recognized_user_id:
-                self._clear_pending_identity()
-                self.last_embedding = embedding
-                self.last_face_crop = face_crop_bgr.copy()
-                return self.recognized_user_id
-
-            self.last_embedding = None
-            self.last_face_crop = None
-            if self.pending_identity_active and user_id == self.pending_user_id:
-                self.pending_identity_confirmations += 1
-            else:
-                self.pending_identity_active = True
-                self.pending_user_id = user_id
-                self.pending_identity_confirmations = 1
-
-            if (self.pending_identity_confirmations
-                    >= user_library.RECOGNITION_SWITCH_CONFIRMATIONS):
-                self.recognized_user_id = user_id
-                # 切到另一个已注册用户后继续保持抗抖动锁定；确认是陌生人(None)后
-                # 暂时解锁，让随后任何一次可靠的库内命中都能及时建立新身份。
-                self.identity_locked = user_id is not None
-                self.last_embedding = embedding
-                self.last_face_crop = face_crop_bgr.copy()
-                self._clear_pending_identity()
-            return self.recognized_user_id
-
         self.recognized_user_id = user_id
         self.last_embedding = embedding
-        self.last_face_crop = face_crop_bgr.copy()
-        if user_id is not None:
-            self.identity_locked = True
+        self.last_face_crop = aligned_face.copy()
+        self.identity_locked = user_id is not None
         self._clear_pending_identity()
-        return self.recognized_user_id
+        return user_id
 
 
 def rotation_vector_to_euler_angles(rotation_vector):

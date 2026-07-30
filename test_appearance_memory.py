@@ -1,9 +1,11 @@
 """B.14会面外观记忆回归测试：不需要摄像头或真实网络模型。"""
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -40,6 +42,20 @@ class Tests(unittest.TestCase):
         self.t2=datetime(2026,7,27,10,tzinfo=timezone.utc).timestamp()
 
     def tearDown(self): self.temp.cleanup()
+
+    def test_visual_model_can_be_separate_from_text_72b(self):
+        key=self.root/"key.txt";key.write_text("secret",encoding="utf-8")
+        config_path=self.root/"llm.json"
+        config_path.write_text(json.dumps({
+            "base_url":"https://example.test/v1",
+            "model":"Qwen/Qwen2.5-72B-Instruct",
+            "appearance_model":"Qwen/Qwen3-VL-32B-Instruct",
+            "api_key_file":"key.txt",
+        }),encoding="utf-8")
+        with mock.patch.dict(os.environ,{"BOMBU_LLM_CONFIG_PATH":str(config_path)},clear=True):
+            config=am.AppearanceVLMConfig.from_env()
+        self.assertEqual(config.model,"Qwen/Qwen3-VL-32B-Instruct")
+        self.assertEqual(config.base_url,"https://example.test/v1")
 
     def _encounter(self,manager,user_id,stamp):
         manager.update(user_id,True,self.frame,(10,10,150,230),self.face,stamp)

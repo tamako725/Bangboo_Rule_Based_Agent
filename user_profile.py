@@ -149,9 +149,23 @@ class UserProfileStore:
         _append_jsonl(self.user_dir(user_id)/"facts.jsonl",event);self.materialize(user_id);return True
 
     def materialize(self,user_id):
+        """从事件账本生成精简当前视图；证据与时间仍完整保留在 facts.jsonl。"""
         facts=self.active_facts(user_id);by_category=defaultdict(list)
-        for fact in facts:by_category[fact.get("category","other")].append(fact)
-        payload={"schema_version":1,"user_id":user_id,"updated_at":time.time(),
+        generic_predicates={"likes","喜欢","dislikes","不喜欢","讨厌","is","是",
+                            "has","有","daily_commute"}
+        for fact in facts:
+            category=fact.get("category","other_explicit")
+            obj=fact.get("object")
+            if isinstance(obj,(dict,list)):
+                value=json.dumps(obj,ensure_ascii=False,separators=(",",":"))
+            else:value=_normalize_text(obj,300)
+            predicate=_normalize_text(fact.get("predicate"),80)
+            # preference/dislike/habit 等类别本身已表达语义；仅在谓词承载额外
+            # 信息时保留为“谓词：对象”，避免关系、计划等被压缩后含义不明。
+            if predicate and predicate not in generic_predicates and category not in {"preference","dislike","interest","habit"}:
+                value=f"{predicate}：{value}"
+            if value and value not in by_category[category]:by_category[category].append(value)
+        payload={"schema_version":2,"user_id":user_id,"updated_at":time.time(),
                  "fact_count":len(facts),"categories":dict(sorted(by_category.items()))}
         _atomic_json(self.user_dir(user_id)/"current_profile.json",payload);return payload
 
@@ -270,7 +284,12 @@ def update_profiles_from_daily_data(data,user_lib,store,config,http_client=None)
         unique=unique[:40]
         active=[{k:f.get(k) for k in ("fact_id","category","predicate","object","temporal_status")}
                 for f in store.active_facts(uid)][-100:]
-        prompt=("你是严格的用户长期画像事实提取器。只从utterances中用户明确自述的内容提取，不猜测，不从语气/外观推断。"
+        prompt=("你是严格的用户长期画像事实提取器。utterances来自自动语音识别，可能有同音字、近音词、漏字和错误断句。"
+                "提取前先在内部结合相邻utterances和完整句子语境判断是否存在明显误识别；例如明确在称呼机器人时，"
+                "‘不帮助’可能是‘邦布’的近音误识别。只有语音相似性与上下文共同提供强证据时才可按修正后的含义理解，"
+                "不能为了产生画像事实而主动补全或改写。无法确定、修正会改变否定关系，或涉及姓名、身份、关系、计划、"
+                "喜欢与不喜欢等关键事实时，必须保留原文含义或不提取。不要输出分析过程。"
+                "只从utterances中用户明确自述的内容提取，不猜测，不从语气/外观推断。"
                 "证据evidence必须逐字来自某条utterance。允许类别："+",".join(sorted(ALLOWED_CATEGORIES))+"。"
                 "禁止健康、政治、宗教、性取向、民族、生物特征、残疾、怀孕、账号密码。恋爱关系可记录但sensitivity必须为sensitive，"
                 "diary_usage必须为when_relevant。一次行为形成的习惯/性格只放candidates，不进facts。纠正旧信息时在supersedes中列出"

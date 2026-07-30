@@ -210,16 +210,26 @@ class AppearanceVLMConfig:
 
     @classmethod
     def from_env(cls):
-        # 可单独配置视觉模型；未配置时复用DiaryConfig，包括它的llm_config.json和
-        # api_key_file兜底。这里局部导入，避免模块加载阶段形成循环依赖。
+        # 可单独配置视觉模型。文本日记可使用纯文本72B，因此本地配置允许用
+        # appearance_model保留独立VL模型；URL和密钥默认仍复用DiaryConfig。
         try:
             from bomb_diary import DiaryConfig
             fallback=DiaryConfig.from_env()
         except Exception:
             fallback=None
-        url=(os.getenv("BOMBU_APPEARANCE_VLM_BASE_URL") or (fallback.base_url if fallback else "")).strip().rstrip("/")
+        local={}
+        config_path=Path(os.getenv("BOMBU_LLM_CONFIG_PATH", "diary/llm_config.json"))
+        if config_path.exists():
+            try:
+                value=json.loads(config_path.read_text(encoding="utf-8"))
+                if isinstance(value,dict):local=value
+            except (OSError,ValueError,json.JSONDecodeError):
+                pass
+        url=(os.getenv("BOMBU_APPEARANCE_VLM_BASE_URL") or str(local.get("appearance_base_url", ""))
+             or (fallback.base_url if fallback else "")).strip().rstrip("/")
         key=(os.getenv("BOMBU_APPEARANCE_VLM_API_KEY") or (fallback.api_key if fallback else "")).strip()
-        model=(os.getenv("BOMBU_APPEARANCE_VLM_MODEL") or (fallback.model if fallback else "")).strip()
+        model=(os.getenv("BOMBU_APPEARANCE_VLM_MODEL") or str(local.get("appearance_model", ""))
+               or (fallback.model if fallback else "")).strip()
         if not url or not key or not model: return None
         return cls(url,key,model)
 

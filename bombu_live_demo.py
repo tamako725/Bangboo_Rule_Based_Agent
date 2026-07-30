@@ -77,6 +77,8 @@ import bomb_diary
 import appearance_memory
 import line_b_dev as lb
 import user_library
+import friendliness_evaluator
+from realtime_face_identifier import InsightFaceIdentifier
 from decision_engine import (
     RuleBasedDecisionEngine,
     E_BASELINE, U_BASELINE, I_BASELINE,
@@ -302,7 +304,8 @@ def main():
     # 关掉时UserLibrary内部所有方法短路成空操作，下面这些对象照常创建但不产生
     # 任何开销/文件IO，不需要额外加if判断。 ----------
     user_lib = user_library.UserLibrary()
-    face_identifier = lb.FaceIdentifier(user_lib)
+    friendliness_manager = friendliness_evaluator.FriendlinessEvaluationManager.from_env()
+    face_identifier = InsightFaceIdentifier(user_lib)
     enrollment_tracker = user_library.EnrollmentTracker()
 
     decision_engine = RuleBasedDecisionEngine()
@@ -324,10 +327,12 @@ def main():
                          hand_gesture_recognizer, occlusion_detector,
                          face_landmarker, face_scout_landmarker,
                          decision_engine, audio_reader, dline_reader, start_time,
-                         user_lib, face_identifier, enrollment_tracker)
+                         user_lib, face_identifier, enrollment_tracker, friendliness_manager)
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
     finally:
+        face_identifier.close()
+        friendliness_manager.close()
         print("正在关闭音频/触觉/画像子进程...")
         processes=(audio_process,dline_process)+((profile_process,) if profile_process is not None else ())
         for proc in processes:
@@ -351,7 +356,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
               hand_gesture_recognizer, occlusion_detector,
               face_landmarker, face_scout_landmarker,
               decision_engine, audio_reader, dline_reader, start_time,
-              user_lib, face_identifier, enrollment_tracker):
+              user_lib, face_identifier, enrollment_tracker, friendliness_manager):
     prev_identity_version = tracker.identity_version
     last_timestamp_ms = -1
     last_state_print_time = 0.0
@@ -563,9 +568,8 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             hand_gesture, hand_gesture_score = hand_gesture_recognizer.update(None, now, timestamp_ms)
 
         # ---------- B.14：已确认身份的会面外观快照 ----------
-        # “已确认”不仅要求当前有recognized_user_id，还要求不处于换人候选期。
-        # 后一个门槛非常重要：刚把摄像头转向同事时，旧known标签会为抗抖动暂留约2秒，
-        # 这几帧绝不能写进旧用户的本次外观快照。
+        # FaceIdentifier每次有效推理都立即采用新结果，不再保留旧ID；
+        # identity_locked表示最近一次有效结果确实命中了这个已知用户。
         appearance_identity_confirmed = (
             face_identifier.recognized_user_id is not None
             and face_identifier.identity_locked
@@ -587,6 +591,25 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         # ---------- 决策引擎：喂入VisionState + 真实的AudioState(C线) + TouchState/SafetyState(D线) ----------
         audio_state, audio_events = audio_reader.read()
         touch_state, safety_state, physical_state = dline_reader.read()
+
+        # API评价在后台完成；主线程在这里统一结算，避免用户库并发写。
+        for relation_result in friendliness_manager.drain_results():
+            if relation_result.source == "llm":
+                changed = user_lib.apply_friendliness_evaluation(
+                    relation_result.user_id, relation_result.interaction_id,
+                    relation_result.delta, relation_result.confidence, relation_result.reason,
+                    relation_result.processed_at)
+            else:
+                changed = user_lib.apply_friendliness_rule_fallback(
+                    relation_result.user_id, relation_result.interaction_id,
+                    relation_result.rule_events, relation_result.reason,
+                    relation_result.processed_at)
+            if changed:
+                current_score = user_lib.users.get(relation_result.user_id, {}).get("friendliness_score")
+                print(f"[Friendliness] {relation_result.source}结算 {relation_result.interaction_id[:8]} "
+                      f"score={current_score:.2f} reason={relation_result.reason}")
+
+        friendliness_manager.tick(now)
 
         # gesture_just_detected(挥手/伸手边沿触发事件)已随B.8整体移除。open_palm的
         # "刚出现"边沿触发改由EUIEngine内部HAND_GESTURE_DELTA机制处理(_prev_hand_gesture
@@ -611,7 +634,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                                            friendliness_score=recognized_friendliness_score)
 
         # ---------- B.11(可选)：用户库 —— 已识别用户在M2时更新"最近交互时间"，
-        # 未识别用户满足"连续30s主用户+期间进过M2"门槛后尝试匹配/注册。
+        # 未识别用户满足"连续10s主用户+期间进过M2"门槛后尝试匹配/注册。
         # user_library.FACE_ID_ENABLED=False时，下面这些调用全部短路成空操作，
         # 见user_library.py模块文档。 ----------
         enrollment_tracker.update(tracker.identity_version, primary_user is not None,
@@ -621,9 +644,12 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
             if primary_user is not None:
                 user_lib.touch(face_identifier.recognized_user_id, now)
                 if face_identifier.last_embedding is not None:
-                    user_lib.add_embedding_sample(
-                        face_identifier.recognized_user_id, face_identifier.last_embedding
-                    )
+                    if user_library.AUTO_UPDATE_RECOGNIZED_EMBEDDINGS:
+                        user_lib.add_embedding_sample(
+                            face_identifier.recognized_user_id, face_identifier.last_embedding
+                        )
+                    # 无论是否启用学习，异步结果都只消费一次。
+                    face_identifier.last_embedding = None
 
                 # ---------- B.12(可选)：友好度打分 —— 在"已识别用户+这一帧仍被
                 # 追踪为primary_user"下生效，不是随便检测到人脸/手势就计分，避免
@@ -656,7 +682,6 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 # user_library.FRIENDLINESS_ENABLED=False时下面这些调用全部短路
                 # 成空操作，见user_library.py模块文档。 ----------
                 for fired_key in decision.get("fired_stimuli", []):
-                    user_lib.apply_friendliness_event(face_identifier.recognized_user_id, fired_key)
                     if user_library.FRIENDLINESS_ENABLED and user_lib.enabled:
                         try:
                             diary_store.append_event(face_identifier.recognized_user_id, fired_key,
@@ -665,6 +690,10 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                             if now - diary_last_warning >= 10.0:
                                 print(f"[Diary] 事件记录失败（实时循环继续）：{exc}")
                                 diary_last_warning = now
+
+                friendliness_manager.observe(
+                    face_identifier.recognized_user_id, decision.get("fired_stimuli", []),
+                    audio_state, vision_state, touch_state, physical_state, now)
 
                 # 熟悉度系数用的累计互动时长：只在"这一帧和上一帧是连续的同一个
                 # 已识别用户"时才累加中间的真实经过时间，见prev_friendliness_time
@@ -683,7 +712,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         else:
             prev_friendliness_time = None
             prev_friendliness_user_id = None
-        # 2026-07新增诊断：满足30s+M2门槛后，如果卡在质量门槛/embedding还没算出来，
+        # 2026-07新增诊断：满足10s+M2门槛后，如果卡在质量门槛/embedding还没算出来，
         # 之前是完全静默地每帧重试、什么都不打印，用户没法判断到底卡在哪一步。
         # 这里记一个原因，跟其余状态一起在下面的1Hz节流打印块里输出。
         enrollment_blocked_reason = None
@@ -705,7 +734,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
                 enrollment_tracker.mark_decided()
             else:
                 enrollment_blocked_reason = (
-                    f"已满足30s+M2门槛，但暂缓注册: face_area_ratio={face_area_ratio:.4f}"
+                    f"已满足10s+M2门槛，但暂缓注册: face_area_ratio={face_area_ratio:.4f}"
                     f"(需要>{user_library.MIN_FACE_AREA_RATIO_FOR_ENROLLMENT}，"
                     f"quality_ok={quality_ok}) "
                     f"last_embedding_available={face_identifier.last_embedding is not None}"

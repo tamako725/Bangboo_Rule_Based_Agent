@@ -3,6 +3,7 @@ import argparse,json,sys
 from datetime import datetime
 import user_library
 import appearance_memory
+import diary_lore
 import user_profile
 import profile_updater
 from bomb_diary import *
@@ -45,13 +46,22 @@ def run(date=None,dry_run=False,overwrite=False):
         # 降级为空列表，模型自然不会写“换了什么”。缓存成功后dry-run也能看到结果。
         print(f"外观变化比较失败，本次日记将忽略该信息：{exc}", file=sys.stderr)
         data["appearance_changes"] = []
+    # 世界观知识和范例只根据本轮结构化事实做本地检索；它们帮助模型决定“怎么理解/怎么写”，
+    # 不是今天发生的事实。检索失败安全降级为空，不影响日记主链路。
+    data.update(diary_lore.retrieve_diary_knowledge(data))
     if overwrite:
         data["current_diary"] = ""
     if not data["total_events"] and not data["total_interactions"]:
         print(f"{date}没有互动记录，不调用模型。",file=sys.stderr); return 2
     messages=build_diary_messages(date,data)
-    if dry_run: print(json.dumps({"daily_data":data,"messages":messages},ensure_ascii=False,indent=2)); return 0
-    content=generate_diary(messages,config,current_diary=data.get("current_diary", ""))
+    if dry_run: print(json.dumps({"daily_data":data,"messages":messages,
+        "local_no_appendable_gate":diary_lore.should_skip_incremental_generation(data)},ensure_ascii=False,indent=2)); return 0
+    if diary_lore.should_skip_incremental_generation(data):
+        # Prompt中的NO_APPENDABLE_CONTENT只是软约束；真实32B模型在稳定快照上仍会编造
+        # 时间、灯光和意图。这里用结构化字段做硬门控，根本不发网络请求。
+        content=None
+    else:
+        content=generate_diary(messages,config,current_diary=data.get("current_diary", ""))
     source_until=data.get("last_source_timestamp")
     if content is None:
         target=advance_diary_cursor(date,source_until,model=config.model)

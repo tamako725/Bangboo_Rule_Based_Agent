@@ -323,7 +323,7 @@ result = engine.update(
 - **总开关**：`user_library.FACE_ID_ENABLED`（默认`True`），设为`False`即可完全禁用，
   不跑任何DeepFace推理、不产生任何磁盘IO，B线其余逻辑不受影响。
 - **自动注册门槛**：某个人成为主用户（`primary_user`）后连续满
-  `ENROLLMENT_MIN_PRIMARY_SECONDS`（30秒），且这期间`decision_engine`至少进入过一次
+  `ENROLLMENT_MIN_PRIMARY_SECONDS`（10秒），且这期间`decision_engine`至少进入过一次
   `M2`（直接互动）状态，才会被自动拍照+注册进库——单纯被摄像头扫到/路过、或刚成为
   主用户但机器人还没判定为在互动，都不会触发注册。已经在库里的用户不受这个门槛限制，
   只要人脸匹配上就立刻算"识别到"。
@@ -546,7 +546,7 @@ python test_primary_user_tracker.py  # B.2主用户选择/延续/挑战逻辑+�
 python test_hand_gesture_recognizer.py # B.9手势识别降频/阈值/平滑/reset()回归（assert式，给GestureRecognizer打桩）
 python test_crop_isolation_regression.py # cropped_display/cropped_bgr隔离回归（防止debug画点污染模型输入，源码静态检查+numpy语义验证）
 python test_speech_attention_gate.py # "用户没面对机器人时speech不算数"规则回归，含ASR延迟场景（assert式）
-python test_user_library.py       # B.11用户库匹配/LRU淘汰/30s+M2注册门槛+B.12友好度/熟悉度回归（assert式，只依赖cv2/numpy）
+python test_user_library.py       # B.11用户库匹配/LRU淘汰/10s+M2注册门槛+B.12友好度/熟悉度回归（assert式，只依赖cv2/numpy）
 python test_fired_stimuli.py      # decision_engine.py fired_stimuli字段回归（B.12友好度打分复用的事件钩子，assert式）
 python test_emotion_recognizer.py # B.6表情识别标签映射/逐类阈值/多数投票平滑回归（assert式，给HSEmotion打桩，不需要真的跑ONNX推理）
 python test_occlusion_detector.py # B.8遮挡检测"看到够格的人脸就否决遮挡判定"回归（assert式，合成图像，不需要摄像头）

@@ -23,10 +23,19 @@ class Tests(unittest.TestCase):
   data["appearance_changes"]=[{"display_label":"known01","changes":[{"category":"hair_accessory","description":"比上次多了一枚黄色发卡","confidence":0.93,"evidence":["face_detail"]}]}]
   msg=build_diary_messages("2026-07-24",data);system=msg[0]["content"]
   self.assertIn("不得编造用户原话",system);self.assertIn("只有该列表明确给出的变化",system)
-  self.assertIn("情绪随互动发生一次自然变化",system);self.assertIn("自己的判断、愿望或念头",system)
+  self.assertIn("只选择最能点燃伊埃斯好奇心",system);self.assertIn("问候、普通寒暄",system)
+  self.assertIn("共情不是思考的终点",system);self.assertIn("伊埃斯自己的思考应占主要篇幅",system)
+  self.assertIn("作为伊埃斯继续联想的跳板",system);self.assertIn("而不只是点缀一个专有名词",system)
+  self.assertIn("不要为了例行介绍而重复外观档案",system)
   self.assertIn("不是只会忠诚响应的工具",system);self.assertIn("无伤大雅的",system)
   self.assertIn("不要强行正能量",system);self.assertIn("不必保持客观中立",system)
+  self.assertIn("善意是偏心后的选择",system);self.assertIn("不负责公平",system)
+  self.assertIn("不会伤人的小报复",system);self.assertIn("而不只是加一个‘哼’",system)
   self.assertIn("核心震动/波动",system);self.assertIn("值得继续追踪",system);self.assertIn("报告式套话",system)
+  self.assertIn("动笔前在内部依次完成四步",system);self.assertIn("共情不是思考的终点",system)
+  self.assertIn("不能从一句话推导用户",system)
+  self.assertIn("自动语音识别原始结果",system);self.assertIn("‘不帮助’可能是‘邦布’",system)
+  self.assertIn("不能把猜测后的文本写成用户原话或确定事实",system)
   self.assertIn("黄色发卡",msg[1]["content"]);self.assertNotIn('"u"',msg[1]["content"])
  def test_interaction_snapshot_contains_full_context(self):
   self.s.append_interaction(
@@ -129,17 +138,20 @@ class Tests(unittest.TestCase):
   with mock.patch.dict(os.environ,{"BOMBU_LLM_CONFIG_PATH":str(missing_config)},clear=True):
    with self.assertRaises(DiaryConfigError):DiaryConfig.from_env()
   key_path=self.base/"key.txt";key_path.write_text("local-secret\n")
-  config_path=self.base/"llm.json";config_path.write_text(json.dumps({"base_url":"https://local/v1","model":"Qwen/Qwen3-VL-32B-Instruct","api_key_file":"key.txt"}))
+  config_path=self.base/"llm.json";config_path.write_text(json.dumps({"base_url":"https://local/v1","model":"Qwen/Qwen2.5-72B-Instruct","api_key_file":"key.txt"}))
   with mock.patch.dict(os.environ,{"BOMBU_LLM_CONFIG_PATH":str(config_path)},clear=True):
-   local=DiaryConfig.from_env();self.assertEqual((local.base_url,local.api_key,local.model),("https://local/v1","local-secret","Qwen/Qwen3-VL-32B-Instruct"))
+   local=DiaryConfig.from_env();self.assertEqual((local.base_url,local.api_key,local.model),("https://local/v1","local-secret","Qwen/Qwen2.5-72B-Instruct"))
   with mock.patch.dict(os.environ,{"BOMBU_LLM_CONFIG_PATH":str(config_path),"BOMBU_LLM_MODEL":"Qwen/Qwen3-32B"},clear=True):
-   self.assertEqual(DiaryConfig.from_env().model,"Qwen/Qwen3-32B")
+   with self.assertRaises(DiaryConfigError):DiaryConfig.from_env()
+  with mock.patch.dict(os.environ,{"BOMBU_LLM_CONFIG_PATH":str(config_path),"BOMBU_LLM_MODEL":"Qwen/Qwen2.5-72B-Instruct"},clear=True):
+   self.assertEqual(DiaryConfig.from_env().model,"Qwen/Qwen2.5-72B-Instruct")
   c=DiaryConfig("https://x/v1","secret","Qwen/32B");h=Http();self.assertTrue(generate_diary([],c,h).startswith("#"));self.assertEqual(h.kw["timeout"],(5,300))
   class Bad(Response):status_code=401
   with self.assertRaises(DiaryGenerationError):generate_diary([],c,Http(Bad()))
   class Imperfect(Response):
    def json(self):return {"choices":[{"message":{"content":"## 小记\n\n他今天来啦"}}]}
-  self.assertIn("他今天来啦",generate_diary([],c,Http(Imperfect())))
+  with self.assertRaises(DiaryGenerationError):
+   generate_diary([],c,Http(Imperfect()))
   target=save_diary("2026-07-24","# 一",self.base)
   save_diary("2026-07-24","# 二",self.base)
   self.assertIn("# 一",target.read_text());self.assertIn("# 二",target.read_text());self.assertIn("又想起一点",target.read_text())

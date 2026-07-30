@@ -4,7 +4,7 @@
 背景/设计讨论见对话记录，这里只记结论：
 
     - 谁够格被自动注册进库：某个人成为主用户(primary_user)后连续满
-      ENROLLMENT_MIN_PRIMARY_SECONDS(30)秒，且这期间decision_engine至少进入过一次
+      ENROLLMENT_MIN_PRIMARY_SECONDS(10)秒，且这期间decision_engine至少进入过一次
       M2(直接互动)状态，才视为"真实交互"，够格被自动拍照+注册。单纯被摄像头扫到、
       路过、或者刚成为主用户但机器人还没判定为在互动，都不会触发注册——这个判断
       由EnrollmentTracker完成，但它本身不知道M2是什么，由调用方(bombu_live_demo.py
@@ -45,14 +45,18 @@ FACE_ID_ENABLED = True
 
 # ---------- 配置区 ----------
 MAX_LIBRARY_SIZE = 20
-ENROLLMENT_MIN_PRIMARY_SECONDS = 30.0   # 连续成为主用户至少这么久，且期间进过M2，才够格注册
+ENROLLMENT_MIN_PRIMARY_SECONDS = 10.0   # 连续成为主用户至少这么久，且期间进过M2，才够格注册
 
-RECOGNITION_MODEL_NAME = "SFace"        # 轻量、速度快，20人闭集比对够用
+RECOGNITION_MODEL_NAME = "buffalo_l"    # InsightFace SCRFD + ArcFace R50
+RECOGNITION_PIPELINE_VERSION = "insightface_buffalo_l_scrfd_arcface_r50_v1"
 RECOGNITION_DISTANCE_METRIC = "cosine"
-RECOGNITION_MATCH_THRESHOLD = 0.593     # DeepFace对SFace+cosine的官方默认阈值，未实测校准
+RECOGNITION_MATCH_THRESHOLD = 0.30      # buffalo_l多视角留一法与真实换人反例之间的联合分数边界
+RECOGNITION_CENTROID_THRESHOLD = 0.30
+RECOGNITION_MIN_CANDIDATE_MARGIN = 0.08
+RECOGNITION_STRONG_MATCH_THRESHOLD = 0.30
 # 注册是不可逆性更高的动作：同一人张嘴/大角度时可能略过正式识别阈值。只有至少
 # 两个既有样本都落在较宽阈值内才视为疑似重复，避免凭单个偶然近邻合并不同的人。
-ENROLLMENT_DUPLICATE_THRESHOLD = 0.72
+ENROLLMENT_DUPLICATE_THRESHOLD = 0.35
 ENROLLMENT_DUPLICATE_MIN_SAMPLES = 2
 # 2026-07更新(第一次)：从1.0调到2.0秒，缓解卡顿——当时人脸身份识别每周期要跑
 # "centerface检测+SFace embedding"两次模型推理，且全部跑在主线程/视频渲染同一个
@@ -79,7 +83,6 @@ RECOGNITION_INFER_INTERVAL_SECONDS = 1.0
 # 在默认1Hz推理频率下，3次大约需要2秒的持续反证（第一次到第三次之间两个间隔）。
 # 这里刻意使用"连续次数"而不是单独的秒数门槛：只有真正成功算出embedding并完成
 # match()的帧才算证据，卡顿、遮挡、脸太小导致的跳过不会误触发身份切换。
-RECOGNITION_SWITCH_CONFIRMATIONS = 3
 # 2026-07修复(第一版)：不能用"skip"。SFace这类人脸识别模型依赖"对齐"(按双眼位置
 # 把脸转正/裁到标准尺度)才能稳定出embedding，detector_backend="skip"会让DeepFace
 # 完全跳过检测+对齐，直接把我们自己框的裁剪区域(只是普通的矩形裁剪，双眼没有被
@@ -124,9 +127,10 @@ RECOGNITION_SWITCH_CONFIRMATIONS = 3
 # centerface重新检测+对齐，牺牲速度换稳妥。也就是说，之前"skip会导致同一人被
 # 识别成两个用户"的坑，根源是"完全不对齐"，不是"skip"这个参数本身——现在自己
 # 做了对齐再用skip，不会重新踩回那个坑。
-RECOGNITION_DETECTOR_BACKEND = "centerface"
+RECOGNITION_DETECTOR_BACKEND = "yunet"
 
-EMBEDDINGS_PER_USER = 5                    # 每个用户最多保留几份embedding样本(滚动窗口)
+EMBEDDINGS_PER_USER = 8                    # 每个用户最多保留几份embedding样本(滚动窗口)
+AUTO_UPDATE_RECOGNIZED_EMBEDDINGS = False  # 禁止误认结果反向污染身份模板
 MIN_FACE_AREA_RATIO_FOR_ENROLLMENT = 0.02  # 用来注册/入库的那一帧，人脸占比不能太小/太糊
 
 USER_LIBRARY_DIR = "user_library"
@@ -283,6 +287,8 @@ def familiarity_tier_name(coefficient):
 def _cosine_distance(a, b):
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
+    if a.shape != b.shape:
+        return float("inf")
     denom = np.linalg.norm(a) * np.linalg.norm(b)
     if denom == 0:
         return 1.0
@@ -309,6 +315,8 @@ class UserLibrary:
         self._profiles_dir = (profiles_dir if profiles_dir is not None else
                               os.path.join(os.path.dirname(index_path) or ".", "profiles"))
         self.users = {}  # user_id -> {embeddings, created_at, last_interaction_at, photo_path}
+        self.embedding_model = RECOGNITION_MODEL_NAME
+        self.embedding_pipeline = RECOGNITION_PIPELINE_VERSION
         if self.enabled:
             self._load()
 
@@ -322,6 +330,8 @@ class UserLibrary:
             with open(self._index_path, "r") as f:
                 payload = json.load(f)
             self.users = payload.get("users", {})
+            self.embedding_model = payload.get("embedding_model", "SFace")
+            self.embedding_pipeline = payload.get("embedding_pipeline", "legacy")
         except (json.JSONDecodeError, OSError):
             print(f"[UserLibrary] 索引文件损坏/读取失败，视为空库启动: {self._index_path}")
             self.users = {}
@@ -334,7 +344,8 @@ class UserLibrary:
         os.makedirs(os.path.dirname(self._index_path) or ".", exist_ok=True)
         tmp_path = self._index_path + ".tmp"
         with open(tmp_path, "w") as f:
-            json.dump({"users": self.users}, f)
+            json.dump({"embedding_model": self.embedding_model,
+                       "embedding_pipeline": self.embedding_pipeline, "users": self.users}, f)
         os.replace(tmp_path, self._index_path)  # 原子替换，避免写一半时被读到/被中断成半截文件
 
     # ---------- 匹配 ----------
@@ -348,18 +359,36 @@ class UserLibrary:
         if not self.enabled or not self.users or embedding is None:
             return None, None
 
-        best_user_id = None
-        best_distance = None
+        query = np.asarray(embedding, dtype=np.float64)
+        ranked = []
         for user_id, record in self.users.items():
-            for sample in record.get("embeddings", []):
-                d = _cosine_distance(embedding, sample)
-                if best_distance is None or d < best_distance:
-                    best_distance = d
-                    best_user_id = user_id
+            samples = [np.asarray(x, dtype=np.float64) for x in record.get("embeddings", [])
+                       if np.asarray(x).shape == query.shape]
+            if not samples:
+                continue
+            sample_distances = [_cosine_distance(query, sample) for sample in samples]
+            nearest = min(sample_distances)
+            centroid = np.mean([sample / max(np.linalg.norm(sample), 1e-12)
+                                for sample in samples], axis=0)
+            centroid_distance = _cosine_distance(query, centroid)
+            # 最近样本负责适应妆容/角度变化，用户中心负责防止单个污染样本一票决定。
+            score = 0.65 * nearest + 0.35 * centroid_distance
+            ranked.append((score, nearest, user_id))
 
-        if best_distance is not None and best_distance <= RECOGNITION_MATCH_THRESHOLD:
-            return best_user_id, best_distance
-        return None, best_distance
+        if not ranked:
+            return None, None
+        ranked.sort()
+        best_score, best_nearest, best_user_id = ranked[0]
+        absolute_ok = (best_nearest <= RECOGNITION_MATCH_THRESHOLD and
+                       best_score <= RECOGNITION_CENTROID_THRESHOLD)
+        if not absolute_ok:
+            return None, best_score
+        if len(ranked) > 1:
+            margin = ranked[1][0] - best_score
+            if (margin < RECOGNITION_MIN_CANDIDATE_MARGIN and
+                    best_nearest > RECOGNITION_STRONG_MATCH_THRESHOLD):
+                return None, best_score
+        return best_user_id, best_score
 
     # ---------- 交互时间戳(供LRU淘汰用) ----------
     def touch(self, user_id, now):
@@ -432,6 +461,8 @@ class UserLibrary:
             # friendliness_fields()这个兼容旧数据的迁移路径。
             "friendliness_score": FRIENDLINESS_BASELINE,
             "friendliness_categories": {},
+            "friendliness_llm_adjustment": 0.0,
+            "friendliness_evaluations": [],
             "cumulative_interaction_seconds": 0.0,
             # 与user_id绑定的稳定文字档案；日记只读此字段，不直接读取注册照片。
             "appearance_description": "",
@@ -484,6 +515,16 @@ class UserLibrary:
                 record["friendliness_categories"] = {}
                 record["cumulative_interaction_seconds"] = 0.0
                 changed = True
+            if "friendliness_llm_adjustment" not in record:
+                record["friendliness_llm_adjustment"] = 0.0
+                record["friendliness_evaluations"] = []
+                changed = True
+            evaluations = record.setdefault("friendliness_evaluations", [])
+            for item in evaluations:
+                # 旧版本只在LLM成功时写入记录，因此旧条目可无歧义地迁移为llm来源。
+                if "source" not in item:
+                    item["source"] = "llm"
+                    changed = True
             if "appearance_description" not in record:
                 record["appearance_description"] = ""
                 changed = True
@@ -590,9 +631,84 @@ class UserLibrary:
         current += (ceiling - current) * FRIENDLINESS_STEP_RATIO
         categories[event_key] = current
 
-        raw_deviation = sum(categories.values())
+        raw_deviation = (sum(categories.values())
+                         + float(record.get("friendliness_llm_adjustment", 0.0)))
         record["friendliness_score"] = _clamp_friendliness(FRIENDLINESS_BASELINE + raw_deviation)
         self._save()
+
+    def apply_friendliness_evaluation(self, user_id, interaction_id, delta, confidence, reason,
+                                      processed_at=None):
+        """应用一次已校验的大模型评价；同一interaction_id只允许结算一次。"""
+        if not self.enabled or not FRIENDLINESS_ENABLED or user_id not in self.users:
+            return False
+        record = self.users[user_id]
+        evaluations = record.setdefault("friendliness_evaluations", [])
+        if any(item.get("interaction_id") == interaction_id for item in evaluations):
+            return False
+        delta = max(-0.30, min(0.30, float(delta)))
+        old_adjustment = float(record.get("friendliness_llm_adjustment", 0.0))
+        rule_deviation = sum(record.setdefault("friendliness_categories", {}).values())
+        target = _clamp_friendliness(FRIENDLINESS_BASELINE + rule_deviation + old_adjustment + delta)
+        effective_adjustment = target - FRIENDLINESS_BASELINE - rule_deviation
+        record["friendliness_llm_adjustment"] = effective_adjustment
+        record["friendliness_score"] = target
+        evaluations.append({"interaction_id": interaction_id,
+            "source": "llm",
+            "delta": effective_adjustment - old_adjustment,
+            "confidence": max(0.0, min(1.0, float(confidence))),
+            "reason": " ".join(str(reason or "").split())[:120],
+            "processed_at": processed_at})
+        del evaluations[:-100]
+        self._save()
+        return True
+
+    def apply_friendliness_rule_fallback(self, user_id, interaction_id, event_keys, reason,
+                                         processed_at=None):
+        """一次性应用规则保底并留痕；无可计分规则时也记录一次回退。"""
+        if not self.enabled or not FRIENDLINESS_ENABLED or user_id not in self.users:
+            return False
+        record = self.users[user_id]
+        evaluations = record.setdefault("friendliness_evaluations", [])
+        if any(item.get("interaction_id") == interaction_id for item in evaluations):
+            return False
+        before = float(record.get("friendliness_score", FRIENDLINESS_BASELINE))
+        categories = record.setdefault("friendliness_categories", {})
+        applied_events = []
+        for event_key in event_keys:
+            ceiling = FRIENDLINESS_EVENT_CEILINGS.get(event_key)
+            if ceiling is None:
+                continue
+            current = float(categories.get(event_key, 0.0))
+            categories[event_key] = current + (ceiling - current) * FRIENDLINESS_STEP_RATIO
+            applied_events.append(event_key)
+        raw_deviation = (sum(categories.values())
+                         + float(record.get("friendliness_llm_adjustment", 0.0)))
+        record["friendliness_score"] = _clamp_friendliness(
+            FRIENDLINESS_BASELINE + raw_deviation)
+        evaluations.append({
+            "interaction_id": interaction_id, "source": "rule_fallback",
+            "delta": record["friendliness_score"] - before, "confidence": 0.0,
+            "reason": " ".join(str(reason or "").split())[:120],
+            "rule_events": applied_events, "processed_at": processed_at,
+        })
+        del evaluations[:-100]
+        self._save()
+        return True
+
+    def friendliness_evaluation_stats(self, user_id):
+        """按统一落库记录计算：LLM命中率与规则回退率。"""
+        record = self.users.get(user_id) if self.enabled else None
+        evaluations = record.get("friendliness_evaluations", []) if record else []
+        llm_items = [item for item in evaluations if item.get("source", "llm") == "llm"]
+        fallback_items = [item for item in evaluations if item.get("source") == "rule_fallback"]
+        llm_changed = sum(abs(float(item.get("delta", 0.0))) > 1e-9 for item in llm_items)
+        total = len(evaluations)
+        return {
+            "llm_processed": len(llm_items), "llm_changed": llm_changed,
+            "llm_hit_rate": llm_changed / len(llm_items) if llm_items else 0.0,
+            "all_processed": total, "rule_fallback": len(fallback_items),
+            "rule_fallback_rate": len(fallback_items) / total if total else 0.0,
+        }
 
     def accumulate_interaction_time(self, user_id, dt):
         """
@@ -642,13 +758,13 @@ class EnrollmentTracker:
         self._decided = False  # 这个session是否已经尝试过匹配/注册，避免重复触发
 
     def update(self, identity_version, primary_user_detected, m_channel, now):
-        # 2026-07新增诊断打印：30s+M2门槛判定不到的常见原因之一是"计时器一直被
-        # 重置，从来没攒够30秒"——如果不打印出来，用户完全没法判断是这个原因还是
+        # 2026-07新增诊断打印：10s+M2门槛判定不到的常见原因之一是"计时器一直被
+        # 重置，从来没攒够10秒"——如果不打印出来，用户完全没法判断是这个原因还是
         # 别的原因(比如注册时的质量门槛没过)。只在"已经攒了一段时间(>2秒，避免
         # 正常的短暂抖动也刷屏)的会话被清零"时才打印，不是每次都打印。
         if not primary_user_detected:
             if self._session_start is not None and now - self._session_start > 2.0:
-                print(f"[EnrollmentTracker] 主用户丢失，30s连续计时清零"
+                print(f"[EnrollmentTracker] 主用户丢失，10s连续计时清零"
                       f"(之前已持续{now - self._session_start:.1f}s，"
                       f"reached_m2={self._reached_m2})")
             self._session_identity_version = None
@@ -660,9 +776,9 @@ class EnrollmentTracker:
         if identity_version != self._session_identity_version:
             if self._session_start is not None and now - self._session_start > 2.0:
                 print(f"[EnrollmentTracker] 主用户身份(identity_version)变化，"
-                      f"30s连续计时重新开始(之前已持续{now - self._session_start:.1f}s，"
+                      f"10s连续计时重新开始(之前已持续{now - self._session_start:.1f}s，"
                       f"reached_m2={self._reached_m2})——如果这个提示频繁出现，说明"
-                      f"主用户追踪不够稳定(短暂丢失/重新捕获)，计时器一直攒不够30秒，"
+                      f"主用户追踪不够稳定(短暂丢失/重新捕获)，计时器一直攒不够10秒，"
                       f"见PrimaryUserTracker.LOST_TOLERANCE_SECONDS")
             self._session_identity_version = identity_version
             self._session_start = now

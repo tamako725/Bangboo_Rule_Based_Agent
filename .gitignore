@@ -24,6 +24,12 @@ venv/
 /datasets/
 /downloads/
 
+# Local evaluation photos and manually classified copies contain real-person images.
+# Keep test code/reports, but never commit these source datasets.
+/test_image/
+/test_image_classified/
+/test_image_classified_manual/
+
 # B.11 user library runtime data (photos + biometric embeddings)
 /user_library/
 
@@ -31,12 +37,19 @@ venv/
 /diary/events/
 /diary/interactions/
 /diary/entries/
+/diary/friendliness_debug/
+
+# Project-authored lore/RAG knowledge is source material and should remain tracked.
+!/diary_knowledge/
 
 # Process state, logs, screenshots and internal cloud smoke checks
-/bombu_audio_state.json
-/bombu_dline_state.json
+/bombu_*_state.json
 /diary/profile_consumer_state.json
 /bombu_*.log
+/*.log
+*.orig
+/core
+/core.*
 /image.png
 /diary/cloud_bridge_smoke_test.py
 

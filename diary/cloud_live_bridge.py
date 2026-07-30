@@ -22,6 +22,8 @@ HOST = os.environ.get("BOMBU_WEB_HOST", "0.0.0.0")
 PORT = int(os.environ.get("BOMBU_WEB_PORT", "6008"))
 AUDIO_UDP_PORT = int(os.environ.get("BOMBU_BROWSER_AUDIO_PORT", "6009"))
 DLINE_UDP_PORT = int(os.environ.get("BOMBU_BROWSER_DLINE_PORT", "6010"))
+TEXT_UDP_PORT = int(os.environ.get("BOMBU_BROWSER_TEXT_PORT", "6011"))
+TEXT_STATE_FILE_PATH = str(ROOT / "bombu_text_state.json")
 
 
 class BridgeState:
@@ -34,6 +36,7 @@ class BridgeState:
         self.browser_connected = False
         self.audio_packets = 0
         self.serial_lines = 0
+        self.text_messages = 0
         self.started_at = time.time()
         self.pipeline_status = "等待浏览器摄像头"
         self.pipeline_error = ""
@@ -106,6 +109,7 @@ def _patch_cv2():
 
 def _run_pipeline():
     profile_process=None
+    text_process=None
     try:
         os.chdir(ROOT)
         sys.path.insert(0, str(ROOT))
@@ -116,11 +120,35 @@ def _run_pipeline():
         os.environ["BOMBU_BROWSER_AUDIO_PORT"] = str(AUDIO_UDP_PORT)
         os.environ["BOMBU_BROWSER_DLINE_PORT"] = str(DLINE_UDP_PORT)
         os.environ["BOMBU_PROFILE_WORKER_EXTERNAL"] = "1"
+        os.environ["BOMBU_BROWSER_TEXT_PORT"] = str(TEXT_UDP_PORT)
+        os.environ["BOMBU_TEXT_STATE_PATH"] = TEXT_STATE_FILE_PATH
         _patch_cv2()
         profile_worker=ROOT/"diary"/"profile_process_worker.py"
         profile_process=subprocess.Popen([sys.executable,str(profile_worker)],env=dict(os.environ))
+        text_worker=ROOT/"diary"/"cloud_text_worker.py"
+        text_process=subprocess.Popen([sys.executable,str(text_worker)],env=dict(os.environ))
         STATE.pipeline_status = "加载视觉模型"
         import bombu_live_demo as demo
+
+        original_audio_reader = demo.AudioStateReader
+        class CloudCombinedAudioStateReader:
+            def __init__(self, path):
+                self.audio = original_audio_reader(path)
+                self.text = original_audio_reader(TEXT_STATE_FILE_PATH)
+            def read(self):
+                audio_state, audio_events = self.audio.read()
+                text_state, text_events = self.text.read()
+                try:
+                    payload = json.loads(Path(TEXT_STATE_FILE_PATH).read_text(encoding="utf-8"))
+                    fresh = bool(text_state.get("asr_text")) and time.time() - float(payload.get("written_at") or 0.0) <= 5.0
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    fresh = False
+                if fresh:
+                    audio_state = text_state
+                events = {key: bool(audio_events.get(key) or text_events.get(key)) for key in demo.EVENT_COUNTER_KEYS}
+                return audio_state, events
+        demo.AudioStateReader = CloudCombinedAudioStateReader
+
 
         def start_browser_audio_subprocess():
             env = dict(os.environ)
@@ -148,6 +176,10 @@ def _run_pipeline():
             profile_process.terminate()
             try:profile_process.wait(timeout=5.0)
             except subprocess.TimeoutExpired:profile_process.kill()
+        if text_process is not None and text_process.poll() is None:
+            text_process.terminate()
+            try:text_process.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:text_process.kill()
 
 
 HTML = r'''<!doctype html>
@@ -156,6 +188,7 @@ HTML = r'''<!doctype html>
 body{margin:0;background:#0d1117;color:#e6edf3;font:15px system-ui,sans-serif}.wrap{max-width:1280px;margin:auto;padding:20px}
 h1{margin:0 0 8px}.hint{color:#9da7b3}.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0}
 button{padding:10px 16px;border:0;border-radius:8px;background:#238636;color:white;font-weight:700;cursor:pointer}button.stop{background:#da3633}
+input[type=text]{flex:1;min-width:240px;padding:10px 12px;border:1px solid #484f58;border-radius:8px;background:#0d1117;color:#e6edf3;font-size:16px}
 .pill{padding:7px 10px;border-radius:999px;background:#21262d}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:12px}.card h3{margin:0 0 10px}
 video,img{width:100%;aspect-ratio:16/9;background:#000;object-fit:contain;border-radius:8px}
@@ -167,6 +200,7 @@ video,img{width:100%;aspect-ratio:16/9;background:#000;object-fit:contain;border
 <div class="bar"><button id="start">开始摄像头/麦克风</button><button id="serial">连接 ESP 串口</button><button id="diary">生成今日日记</button><button id="stop" class="stop">停止</button>
 <span class="pill" id="conn">未连接</span><span class="pill" id="serialStatus">ESP 未连接</span><span class="pill" id="status">等待后端</span></div>
 <div id="subtitle" class="subtitle">字幕：等待说话…</div>
+<div class="bar"><input id="textMessage" type="text" maxlength="1000" autocomplete="off" placeholder="静音办公：在这里输入想对邦布说的话"><button id="sendText">发送文字</button><span class="pill" id="textStatus">文字输入就绪</span></div>
 <div class="grid"><div class="card"><h3>浏览器原始输入</h3><video id="local" autoplay muted playsinline></video></div>
 <div class="card"><h3>邦布处理结果</h3><img id="result" src="/frame.jpg" alt="等待云端处理首帧"></div></div>
 <div class="card diary-card"><h3>伊埃斯的日记</h3><div id="diaryText" class="diary-text">还没有可读的日记。</div></div></div>
@@ -183,8 +217,9 @@ async function start(){try{
 async function connectSerial(){if(!('serial' in navigator)){alert('当前浏览器不支持 Web Serial，请使用桌面版 Chrome/Edge 并通过 HTTPS 访问');return}if(!ws||ws.readyState!==1){alert('请先启动摄像头/麦克风，等待 WebSocket 连接');return}try{serialPort=await navigator.serial.requestPort();await serialPort.open({baudRate:115200});$('serialStatus').textContent='ESP 已连接';serialReader=serialPort.readable.getReader();const decoder=new TextDecoder();let pending='';while(true){const {value,done}=await serialReader.read();if(done)break;pending+=decoder.decode(value,{stream:true});const lines=pending.split(/\r?\n/);pending=lines.pop();for(const line of lines){if(line&&ws&&ws.readyState===1){const b=new TextEncoder().encode(line);const x=new Uint8Array(1+b.length);x[0]=68;x.set(b,1);ws.send(x)}}}}catch(e){$('serialStatus').textContent='ESP 连接失败';alert('串口连接失败：'+e.message)}finally{if(serialReader){serialReader.releaseLock();serialReader=null}}}
 async function loadDiary(){try{let r=await fetch('/diary/latest',{cache:'no-store'});if(r.status===404){$('diaryText').textContent='还没有可读的日记。';return}let j=await r.json();$('diaryText').textContent=j.content}catch(e){$('diaryText').textContent='读取日记失败：'+e.message}}
 async function generateDiary(){try{let r=await fetch('/diary/generate',{method:'POST'}),j=await r.json();if(!r.ok)throw new Error(j.error||'提交失败');$('status').textContent=j.status}catch(e){alert('日记生成失败：'+e.message)}}
+async function sendText(){let input=$("textMessage"),message=input.value.trim();if(!message)return;$("sendText").disabled=true;$("textStatus").textContent="发送中…";try{let r=await fetch("/dialog/text",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:message})}),j=await r.json();if(!r.ok)throw new Error(j.error||"提交失败");input.value="";$("textStatus").textContent="已发送："+j.text}catch(e){$("textStatus").textContent="发送失败";alert("文字发送失败："+e.message)}finally{$("sendText").disabled=false;input.focus()}}
 async function stop(){clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop());if(processor)processor.disconnect();if(source)source.disconnect();if(audioCtx)audioCtx.close();if(serialReader)await serialReader.cancel();if(serialPort)await serialPort.close();serialPort=null;$('serialStatus').textContent='ESP 未连接';if(ws)ws.close()}
-let lastDiaryStatus='';$('start').onclick=start;$('serial').onclick=connectSerial;$('diary').onclick=generateDiary;$('stop').onclick=stop;loadDiary();setInterval(async()=>{if(statusBusy)return;statusBusy=true;try{let s=await(await fetch('/status',{cache:'no-store'})).json();$('status').textContent=s.pipeline_status+' · 输入 '+s.input_frames+' / 输出 '+s.output_frames+' / 音频 '+s.audio_packets+' / 串口 '+s.serial_lines+(s.pipeline_error?' · '+s.pipeline_error:'')+' · 日记 '+s.diary_status+(s.diary_error?'('+s.diary_error+')':'');let sub=$('subtitle');sub.classList.toggle('listening',!!s.speech_detected);sub.textContent=s.asr_text?'字幕：'+s.asr_text:(s.speech_detected?'正在聆听…':'字幕：等待说话…');if(s.diary_status==='生成成功'&&lastDiaryStatus!==s.diary_status)loadDiary();lastDiaryStatus=s.diary_status;if(s.output_frames>0&&s.output_frames!==lastOutputSeq){lastOutputSeq=s.output_frames;$('result').src='/frame.jpg?seq='+s.output_frames}}catch(e){}finally{statusBusy=false}},500);
+let lastDiaryStatus='';$('start').onclick=start;$('serial').onclick=connectSerial;$('diary').onclick=generateDiary;$('sendText').onclick=sendText;$('textMessage').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)sendText()};$('stop').onclick=stop;loadDiary();setInterval(async()=>{if(statusBusy)return;statusBusy=true;try{let s=await(await fetch('/status',{cache:'no-store'})).json();$('status').textContent=s.pipeline_status+' · 输入 '+s.input_frames+' / 输出 '+s.output_frames+' / 音频 '+s.audio_packets+' · 文字 '+s.text_messages+' / 串口 '+s.serial_lines+(s.pipeline_error?' · '+s.pipeline_error:'')+' · 日记 '+s.diary_status+(s.diary_error?'('+s.diary_error+')':'');let sub=$('subtitle');sub.classList.toggle('listening',!!s.speech_detected);sub.textContent=s.asr_text?'字幕：'+s.asr_text:(s.speech_detected?'正在聆听…':'字幕：等待说话…');if(s.diary_status==='生成成功'&&lastDiaryStatus!==s.diary_status)loadDiary();lastDiaryStatus=s.diary_status;if(s.output_frames>0&&s.output_frames!==lastOutputSeq){lastOutputSeq=s.output_frames;$('result').src='/frame.jpg?seq='+s.output_frames}}catch(e){}finally{statusBusy=false}},500);
 </script></body></html>'''
 
 
@@ -245,6 +280,22 @@ async def latest_frame(_request):
         "Cache-Control": "no-store", "X-Frame-Seq": str(seq)})
 
 
+async def text_dialog_handler(request):
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, TypeError):
+        return web.json_response({"error": "请求必须是 JSON"}, status=400)
+    text = str(payload.get("text") or "").strip()
+    if not text:
+        return web.json_response({"error": "文字内容不能为空"}, status=400)
+    if len(text) > 1000:
+        return web.json_response({"error": "文字内容不能超过 1000 个字符"}, status=413)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.sendto(text.encode("utf-8"), ("127.0.0.1", TEXT_UDP_PORT))
+    STATE.text_messages += 1
+    return web.json_response({"status": "已提交", "text": text}, status=202)
+
+
 async def latest_diary(_request):
     entries = ROOT / "diary" / "entries"
     files = sorted(entries.glob("????-??-??.md"), reverse=True) if entries.exists() else []
@@ -287,13 +338,17 @@ async def generate_diary_handler(_request):
 
 
 def _browser_audio_public_state():
-    path=ROOT/"bombu_audio_state.json"
-    try:
-        payload=json.loads(path.read_text(encoding="utf-8"));state=payload.get("state") or {}
-        return {"speech_detected":bool(state.get("speech_detected")),
-                "asr_text":str(state.get("asr_text") or "")[:500]}
-    except (OSError,ValueError,TypeError,json.JSONDecodeError):
-        return {"speech_detected":False,"asr_text":""}
+    for path in (Path(TEXT_STATE_FILE_PATH), ROOT/"bombu_audio_state.json"):
+        try:
+            payload=json.loads(path.read_text(encoding="utf-8"));state=payload.get("state") or {}
+            if path == Path(TEXT_STATE_FILE_PATH) and time.time() - float(payload.get("written_at") or 0.0) > 5.0:
+                continue
+            if state.get("asr_text") or path != Path(TEXT_STATE_FILE_PATH):
+                return {"speech_detected":bool(state.get("speech_detected")),
+                        "asr_text":str(state.get("asr_text") or "")[:500]}
+        except (OSError,ValueError,TypeError,json.JSONDecodeError):
+            continue
+    return {"speech_detected":False,"asr_text":""}
 
 
 async def status(_request):
@@ -301,6 +356,7 @@ async def status(_request):
     return web.json_response({"pipeline_status": STATE.pipeline_status, "pipeline_error": STATE.pipeline_error,
                               "browser_connected": STATE.browser_connected, "input_frames": STATE.frame_seq,
                               "output_frames": STATE.output_seq, "audio_packets": STATE.audio_packets,
+                              "text_messages": STATE.text_messages,
                               "serial_lines": STATE.serial_lines,
                               "diary_status": STATE.diary_status,
                               "diary_error": STATE.diary_error, **audio_public})
@@ -318,6 +374,7 @@ app.router.add_get("/frame.jpg", latest_frame)
 app.router.add_get("/status", status)
 app.router.add_post("/diary/generate", generate_diary_handler)
 app.router.add_get("/diary/latest", latest_diary)
+app.router.add_post("/dialog/text", text_dialog_handler)
 app.on_startup.append(on_startup)
 
 if __name__ == "__main__":

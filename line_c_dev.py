@@ -588,6 +588,28 @@ MIN_SIMILARITY_THRESHOLD = 0.55  # 占位，需实测校准：最高相似度低
                                   # "低置信度诚实输出unknown"原则一致)
 
 
+# 当前12类枚举没有单独的hostility/dislike类别。对指向非常明确、而向量1-NN在
+# 实测中频繁误分的负面表达先做高精度词法归类；其余内容仍交给原向量分类器。
+_ROBOT_REFERENTS = r"(?:你|邦布|伊埃斯|易艾斯|一埃斯)"
+EXPLICIT_INTENT_PATTERNS = (
+    ("command", re.compile(
+        rf"(?:{_ROBOT_REFERENTS})?(?:给我)?(?:走开|去一边|离我远点|别靠近我)")),
+    ("goodbye", re.compile(
+        rf"(?:不想|不要|不再)?(?:和|跟)?{_ROBOT_REFERENTS}(?:玩|说话)|不理{_ROBOT_REFERENTS}")),
+    ("teasing", re.compile(
+        rf"(?:讨厌{_ROBOT_REFERENTS}|{_ROBOT_REFERENTS}.{{0,4}}(?:臭|不可爱|不乖|笨|傻|丑|讨厌)"
+        rf"|别的邦布.{{0,8}}(?:更|多).{{0,4}}(?:乖|可爱|好))")),
+)
+
+def classify_explicit_intent(text):
+    """返回高精度显式意图；没有命中时返回None，继续走原向量分类。"""
+    normalized = re.sub(r"[\s，。！？、,.!?~～]+", "", str(text or ""))
+    for label, pattern in EXPLICIT_INTENT_PATTERNS:
+        if pattern.search(normalized):
+            return label
+    return None
+
+
 def load_intent_model():
     """
     加载C.5语义意图分类用的bge-small-zh-v1.5句向量模型。
@@ -648,6 +670,10 @@ class IntentClassifier:
         """
         if not text:
             return "unknown", 0.0
+
+        explicit_label = classify_explicit_intent(text)
+        if explicit_label is not None:
+            return explicit_label, 0.99
 
         text_embedding = np.array(self.model.encode([text], normalize_embeddings=True))[0]
         # 锚点向量和输入向量都已经归一化(normalize_embeddings=True)，
