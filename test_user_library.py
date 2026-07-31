@@ -1,6 +1,6 @@
 """
 测试脚本：验证 user_library.py 的 UserLibrary(20人库/匹配/LRU淘汰/持久化) 和
-EnrollmentTracker("连续30s主用户 + 期间进过M2"才够格注册) 逻辑(assert式，失败会抛异常)。
+EnrollmentTracker("连续10s主用户 + 期间进过M2"才够格注册) 逻辑(assert式，失败会抛异常)。
 
 user_library.py只依赖cv2/numpy(不依赖mediapipe/deepface/ultralytics)，不需要
 像test_primary_user_tracker.py那样对重依赖打桩，可以直接import。
@@ -111,7 +111,7 @@ try:
 
     print()
     print("=" * 60)
-    print("测试6：EnrollmentTracker —— 30s主用户但从没进过M2，不应该触发注册")
+    print("测试6：EnrollmentTracker —— 10s主用户但从没进过M2，不应该触发注册")
     print("=" * 60)
     tracker = EnrollmentTracker()
     now = 5000.0
@@ -119,28 +119,28 @@ try:
     now += user_library.ENROLLMENT_MIN_PRIMARY_SECONDS + 1.0
     tracker.update(identity_version=1, primary_user_detected=True, m_channel="M1", now=now)
     assert tracker.should_attempt_enrollment(now) is False, "测试6失败：从没进过M2不应该够格注册"
-    print("测试6通过：满30s但没进过M2，正确拒绝注册")
+    print("测试6通过：满10s但没进过M2，正确拒绝注册")
 
     print()
     print("=" * 60)
-    print("测试7：EnrollmentTracker —— 30s主用户 + 期间进过M2 -> 够格注册；同session不重复触发")
+    print("测试7：EnrollmentTracker —— 10s主用户 + 期间进过M2 -> 够格注册；同session不重复触发")
     print("=" * 60)
     tracker2 = EnrollmentTracker()
     now2 = 6000.0
     tracker2.update(identity_version=2, primary_user_detected=True, m_channel="M1", now=now2)
-    now2 += 5.0
+    now2 += 4.0
     tracker2.update(identity_version=2, primary_user_detected=True, m_channel="M2", now=now2)  # 期间进过一次M2
     now2 += 5.0
     tracker2.update(identity_version=2, primary_user_detected=True, m_channel="M1", now=now2)  # M2结束，回到M1
-    assert tracker2.should_attempt_enrollment(now2) is False, "测试7失败：还没满30s，不应该够格"
+    assert tracker2.should_attempt_enrollment(now2) is False, "测试7失败：还没满10s，不应该够格"
 
     now2 = 6000.0 + user_library.ENROLLMENT_MIN_PRIMARY_SECONDS + 1.0
     tracker2.update(identity_version=2, primary_user_detected=True, m_channel="M1", now=now2)
-    assert tracker2.should_attempt_enrollment(now2) is True, "测试7失败：满30s且期间进过M2，应该够格注册"
+    assert tracker2.should_attempt_enrollment(now2) is True, "测试7失败：满10s且期间进过M2，应该够格注册"
 
     tracker2.mark_decided()
     assert tracker2.should_attempt_enrollment(now2 + 1.0) is False, "测试7失败：同一session标记决定后不应该重复触发"
-    print("测试7通过：30s+M2门槛判定正确，且同session不重复触发")
+    print("测试7通过：10s+M2门槛判定正确，且同session不重复触发")
 
     print()
     print("=" * 60)
