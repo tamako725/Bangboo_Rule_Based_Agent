@@ -12,6 +12,18 @@ yolov8n.pt
 # B.11用户库运行时数据（人脸照片+embedding，属于生物识别敏感信息，不应提交到仓库）
 /user_library/
 
+# VAD/ASR calibration output contains real microphone recordings and
+# machine-generated observations. Keep the server and replay test, not samples.
+/diary/vad_asr_calibration/
+/bombu_audio_state.json
+
+# Optional per-machine Windows overrides; client_config.json is the shared
+# checked-in default used by the current integration environment.
+/windows_client/client_config.local.json
+
+# Local secrets
+/diary/api_key.txt
+
 # macOS
 .DS_Store
 
