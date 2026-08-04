@@ -29,6 +29,8 @@ import time
 import torch
 
 import line_c_dev as lc
+from diary.hotword_asr_engine import HotwordStreamingASR
+from diary.keyword_normalizer import normalize_keywords
 
 STATE_FILE_PATH = os.environ.get("BOMBU_AUDIO_STATE_PATH", "bombu_audio_state.json")
 
@@ -79,6 +81,13 @@ class _StateWriter:
             "command_stop_just_detected": 0,
             "environmental_play_just_detected": 0,
         }
+        self._service = {
+            "status": "loading",
+            "pid": os.getpid(),
+            "mode": "mac-local-subprocess",
+            "error": "",
+            "heartbeat_at": time.time(),
+        }
         self._flush()
 
     def update_continuous(self, **fields):
@@ -89,27 +98,37 @@ class _StateWriter:
         self._event_counters[event_name] += 1
         self._flush()
 
+    def set_service_status(self, status, error=""):
+        self._service.update(status=status, error=str(error or ""),
+                             heartbeat_at=time.time())
+        self._flush()
+
     def _flush(self):
+        self._service["heartbeat_at"] = time.time()
         payload = {
             "state": self._continuous,
             "event_counters": self._event_counters,
+            "service": self._service,
             "written_at": time.time(),
         }
         _atomic_write_json(self._path, payload)
 
 
 def main():
+    # Publish "loading" before importing models so the visual process can
+    # distinguish model startup from a dead/missing audio process.
+    writer = _StateWriter(STATE_FILE_PATH)
     print(f"[音频进程] 状态文件路径: {os.path.abspath(STATE_FILE_PATH)}")
     print("[音频进程] 加载Silero VAD模型...")
     vad_model = lc.load_silero_vad()
-    print("[音频进程] 加载SenseVoice ASR模型(如果本地没缓存，会从ModelScope下载权重)...")
-    asr_model = lc.load_asr_model()
+    print("[音频进程] 加载流式Paraformer与SeACo热词ASR模型...")
+    asr_engine = HotwordStreamingASR()
     print("[音频进程] 加载bge-small-zh-v1.5语义意图分类模型(如果本地没缓存，会从ModelScope下载权重)...")
     intent_model = lc.load_intent_model()
     intent_classifier = lc.IntentClassifier(intent_model)
     print("[音频进程] 全部模型加载完成，开始监听麦克风\n")
 
-    writer = _StateWriter(STATE_FILE_PATH)
+    writer.set_service_status("ready")
 
     detector = lc.SpeechEndpointDetector()
     loud_noise_detector = lc.LoudNoiseDetector()
@@ -198,18 +217,23 @@ def main():
             event = detector.update(frame_audio, is_speech_frame_for_start, is_speech_frame_for_continue)
 
             if event == "speech_start":
+                asr_engine.reset_stream()
+                asr_engine.feed(frame_audio)
                 writer.update_continuous(speech_detected=True, beat_detected=beat_detected)
 
             elif event in ("speech_end", "speech_end_forced"):
                 audio_segment = detector.get_buffered_audio()
                 speech_directed = lc.judge_speech_directed_to_robot()
 
-                asr_text, speech_emotion = lc.transcribe_audio(asr_model, audio_segment)
+                asr_text, _raw_asr = asr_engine.transcribe(audio_segment)
+                asr_text, normalized_keyword = normalize_keywords(asr_text)
+                speech_emotion = "unknown"
 
-                keyword = "none"
+                keyword = normalized_keyword
                 intent_label, intent_confidence = "unknown", 0.0
                 if asr_text:
-                    keyword = lc.detect_keyword(asr_text)
+                    if keyword == "none":
+                        keyword = lc.detect_keyword(asr_text)
                     intent_label, intent_confidence = intent_classifier.classify(asr_text)
                     print(f"    [ASR] \"{asr_text}\"  speech_emotion={speech_emotion}  "
                           f"keyword={keyword}  semantic_intent={intent_label}({intent_confidence:.2f})")
@@ -242,6 +266,17 @@ def main():
                 # "silence" / "speech_continue"：只有beat_detected每帧都可能变，其余字段不用动，
                 # 但要顺便检查一下是不是该把展示状态重置回中性了(说完话太久没有新结果)
                 writer.update_continuous(beat_detected=beat_detected)
+
+                if event == "speech_continue":
+                    partial = asr_engine.feed(frame_audio)
+                    if partial:
+                        partial, _partial_keyword = normalize_keywords(partial)
+                        writer.update_continuous(
+                            speech_detected=True,
+                            asr_text=partial,
+                            # Provisional text must not raise a one-shot event.
+                            keyword="none",
+                        )
 
                 if not already_reset_to_neutral and (now - last_asr_result_time) > STALE_RESET_SECONDS:
                     writer.update_continuous(

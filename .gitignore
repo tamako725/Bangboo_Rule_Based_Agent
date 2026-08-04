@@ -39,6 +39,14 @@ venv/
 /diary/entries/
 /diary/friendliness_debug/
 
+# VAD/ASR calibration output contains real microphone recordings and
+# machine-generated observations. Keep the server and replay test, not samples.
+/diary/vad_asr_calibration/
+
+# Optional per-machine Windows overrides; client_config.json is the shared
+# checked-in default used by the current integration environment.
+/windows_client/client_config.local.json
+
 # Project-authored lore/RAG knowledge is source material and should remain tracked.
 !/diary_knowledge/
 

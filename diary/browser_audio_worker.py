@@ -8,6 +8,7 @@ import threading
 import types
 
 import numpy as np
+import browser_adaptive_vad as adaptive_vad
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +52,8 @@ class BrowserInputStream:
                 block = bytes(self.pending[:block_bytes])
                 del self.pending[:block_bytes]
                 samples = np.frombuffer(block, dtype="<f4")
-                self.callback(samples.reshape(-1, 1), self.blocksize, None, None)
+                if adaptive_vad.accept_calibration_block(samples):
+                    self.callback(samples.reshape(-1, 1), self.blocksize, None, None)
 
     def stop(self):
         self.running = False
@@ -103,6 +105,23 @@ lc.VAD_THRESHOLD = float(os.environ.get("BOMBU_BROWSER_VAD_THRESHOLD", "0.35"))
 lc.NEAR_FIELD_MIN_RMS = float(os.environ.get("BOMBU_BROWSER_NEAR_FIELD_MIN_RMS", "0.006"))
 lc.SPEECH_START_CONFIRM_FRAMES = int(os.environ.get("BOMBU_BROWSER_SPEECH_START_FRAMES", "2"))
 lc.MIN_ASR_AUDIO_SECONDS = float(os.environ.get("BOMBU_BROWSER_MIN_ASR_SECONDS", "0.20"))
+
+CALIBRATION_CONFIG = os.environ.get(
+    "BOMBU_VAD_CALIBRATION_CONFIG",
+    os.path.join(ROOT, "diary", "vad_asr_calibration", "approved_config.json"),
+)
+try:
+    import json
+    with open(CALIBRATION_CONFIG, "r", encoding="utf-8") as _stream:
+        _approved = json.load(_stream)
+    lc.VAD_THRESHOLD = float(_approved.get("vad_threshold", lc.VAD_THRESHOLD))
+    lc.NEAR_FIELD_MIN_RMS = float(
+        _approved.get("rms_threshold", lc.NEAR_FIELD_MIN_RMS))
+except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    pass
+os.environ["BOMBU_BROWSER_ADAPTIVE_VAD"] = "1"
+os.environ["BOMBU_VAD_CALIBRATION_CONFIG"] = CALIBRATION_CONFIG
+adaptive_vad.install(lc, CALIBRATION_CONFIG)
 
 if __name__ == "__main__":
     runpy.run_path(os.path.join(ROOT, "audio_process_worker.py"), run_name="__main__")

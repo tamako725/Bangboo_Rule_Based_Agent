@@ -139,6 +139,7 @@ class AudioStateReader:
         self._path = path
         self._last_state = dict(DEFAULT_AUDIO_STATE)
         self._last_seen_counters = {key: 0 for key in EVENT_COUNTER_KEYS}
+        self._last_service = {"status": "starting", "error": "", "heartbeat_at": 0.0}
 
     def read(self):
         """
@@ -156,6 +157,10 @@ class AudioStateReader:
         except (FileNotFoundError, json.JSONDecodeError, KeyError):
             return dict(self._last_state), events
 
+        service = payload.get("service")
+        if isinstance(service, dict):
+            self._last_service = dict(service)
+
         for key in EVENT_COUNTER_KEYS:
             current_count = counters.get(key, 0)
             if current_count > self._last_seen_counters[key]:
@@ -164,6 +169,14 @@ class AudioStateReader:
 
         self._last_state = state
         return dict(state), events
+
+    def service_health(self):
+        service = dict(self._last_service)
+        heartbeat = float(service.get("heartbeat_at") or 0.0)
+        if heartbeat and time.time() - heartbeat > 5.0:
+            service["status"] = "disconnected"
+            service["error"] = "audio subprocess heartbeat timed out"
+        return service
 
 
 class DLineStateReader:
@@ -590,6 +603,7 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
 
         # ---------- 决策引擎：喂入VisionState + 真实的AudioState(C线) + TouchState/SafetyState(D线) ----------
         audio_state, audio_events = audio_reader.read()
+        audio_service = audio_reader.service_health()
         touch_state, safety_state, physical_state = dline_reader.read()
 
         # API评价在后台完成；主线程在这里统一结算，避免用户库并发写。
@@ -874,7 +888,8 @@ def _run_loop(cap, model, tracker, emotion_recognizer, eye_contact_detector,
         line4 = (f"speech_detected={audio_state['speech_detected']}  "
                  f"keyword={audio_state['keyword']}  "
                  f"semantic_intent={audio_state['semantic_intent']}  "
-                 f"speech_emotion={audio_state['speech_emotion']}")
+                 f"speech_emotion={audio_state['speech_emotion']}  "
+                 f"audio_service={audio_service.get('status', 'unknown')}")
         # ASR转写文本，放在speech那一行下面，方便对照keyword/semantic_intent是从
         # 哪句话判断出来的。文本可能很长，截断显示避免挤占后面的行。
         raw_asr_text = audio_state.get("asr_text") or ""
