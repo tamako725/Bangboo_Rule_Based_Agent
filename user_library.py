@@ -4,7 +4,7 @@
 背景/设计讨论见对话记录，这里只记结论：
 
     - 谁够格被自动注册进库：某个人成为主用户(primary_user)后连续满
-      ENROLLMENT_MIN_PRIMARY_SECONDS(30)秒，且这期间decision_engine至少进入过一次
+      ENROLLMENT_MIN_PRIMARY_SECONDS(10)秒，且这期间decision_engine至少进入过一次
       M2(直接互动)状态，才视为"真实交互"，够格被自动拍照+注册。单纯被摄像头扫到、
       路过、或者刚成为主用户但机器人还没判定为在互动，都不会触发注册——这个判断
       由EnrollmentTracker完成，但它本身不知道M2是什么，由调用方(bombu_live_demo.py
@@ -44,11 +44,17 @@ FACE_ID_ENABLED = True
 
 # ---------- 配置区 ----------
 MAX_LIBRARY_SIZE = 20
-ENROLLMENT_MIN_PRIMARY_SECONDS = 30.0   # 连续成为主用户至少这么久，且期间进过M2，才够格注册
+ENROLLMENT_MIN_PRIMARY_SECONDS = 10.0
 
-RECOGNITION_MODEL_NAME = "SFace"        # 轻量、速度快，20人闭集比对够用
+RECOGNITION_MODEL_NAME = "buffalo_l"
+RECOGNITION_PIPELINE_VERSION = "insightface_buffalo_l_scrfd_arcface_r50_v1"
 RECOGNITION_DISTANCE_METRIC = "cosine"
-RECOGNITION_MATCH_THRESHOLD = 0.593     # DeepFace对SFace+cosine的官方默认阈值，未实测校准
+RECOGNITION_MATCH_THRESHOLD = 0.30
+RECOGNITION_CENTROID_THRESHOLD = 0.30
+RECOGNITION_MIN_CANDIDATE_MARGIN = 0.08
+RECOGNITION_STRONG_MATCH_THRESHOLD = 0.30
+ENROLLMENT_DUPLICATE_THRESHOLD = 0.35
+ENROLLMENT_DUPLICATE_MIN_SAMPLES = 2
 # 2026-07更新(第一次)：从1.0调到2.0秒，缓解卡顿——当时人脸身份识别每周期要跑
 # "centerface检测+SFace embedding"两次模型推理，且全部跑在主线程/视频渲染同一个
 # 循环里(不像C/D线是独立进程)，1Hz频率实测明显卡顿。
@@ -106,7 +112,8 @@ RECOGNITION_INFER_INTERVAL_SECONDS = 1.0
 # 做了对齐再用skip，不会重新踩回那个坑。
 RECOGNITION_DETECTOR_BACKEND = "centerface"
 
-EMBEDDINGS_PER_USER = 5                    # 每个用户最多保留几份embedding样本(滚动窗口)
+EMBEDDINGS_PER_USER = 8
+AUTO_UPDATE_RECOGNIZED_EMBEDDINGS = False
 MIN_FACE_AREA_RATIO_FOR_ENROLLMENT = 0.02  # 用来注册/入库的那一帧，人脸占比不能太小/太糊
 
 USER_LIBRARY_DIR = "user_library"
@@ -263,6 +270,8 @@ def familiarity_tier_name(coefficient):
 def _cosine_distance(a, b):
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
+    if a.shape != b.shape:
+        return float("inf")
     denom = np.linalg.norm(a) * np.linalg.norm(b)
     if denom == 0:
         return 1.0
@@ -322,18 +331,26 @@ class UserLibrary:
         if not self.enabled or not self.users or embedding is None:
             return None, None
 
-        best_user_id = None
-        best_distance = None
+        query = np.asarray(embedding, dtype=np.float64)
+        ranked = []
         for user_id, record in self.users.items():
-            for sample in record.get("embeddings", []):
-                d = _cosine_distance(embedding, sample)
-                if best_distance is None or d < best_distance:
-                    best_distance = d
-                    best_user_id = user_id
-
-        if best_distance is not None and best_distance <= RECOGNITION_MATCH_THRESHOLD:
-            return best_user_id, best_distance
-        return None, best_distance
+            samples = [np.asarray(x, dtype=np.float64) for x in record.get("embeddings", [])
+                       if np.asarray(x).shape == query.shape]
+            if not samples:
+                continue
+            nearest = min(_cosine_distance(query, sample) for sample in samples)
+            centroid = np.mean([sample / max(np.linalg.norm(sample), 1e-12) for sample in samples], axis=0)
+            score = 0.65 * nearest + 0.35 * _cosine_distance(query, centroid)
+            ranked.append((score, nearest, user_id))
+        if not ranked:
+            return None, None
+        ranked.sort()
+        best_score, best_nearest, best_user_id = ranked[0]
+        if best_nearest > RECOGNITION_MATCH_THRESHOLD or best_score > RECOGNITION_CENTROID_THRESHOLD:
+            return None, best_score
+        if len(ranked) > 1 and ranked[1][0] - best_score < RECOGNITION_MIN_CANDIDATE_MARGIN and best_nearest > RECOGNITION_STRONG_MATCH_THRESHOLD:
+            return None, best_score
+        return best_user_id, best_score
 
     # ---------- 交互时间戳(供LRU淘汰用) ----------
     def touch(self, user_id, now):
@@ -360,6 +377,17 @@ class UserLibrary:
         self._save()
 
     # ---------- 注册新用户 ----------
+    def enrollment_duplicate(self, embedding):
+        if not self.enabled or embedding is None:
+            return None, None
+        best_user, best_distance = None, None
+        for user_id, record in self.users.items():
+            distances = sorted(_cosine_distance(embedding, sample) for sample in record.get("embeddings", []))
+            close = [distance for distance in distances if distance <= ENROLLMENT_DUPLICATE_THRESHOLD]
+            if len(close) >= ENROLLMENT_DUPLICATE_MIN_SAMPLES and (best_distance is None or close[0] < best_distance):
+                best_user, best_distance = user_id, close[0]
+        return best_user, best_distance
+
     def enroll(self, embedding, face_crop_bgr, now):
         """
         注册一个新用户；超过MAX_LIBRARY_SIZE时先淘汰last_interaction_at最久远的一个。
@@ -367,6 +395,13 @@ class UserLibrary:
         """
         if not self.enabled or embedding is None:
             return None
+
+        duplicate_id, duplicate_distance = self.enrollment_duplicate(embedding)
+        if duplicate_id is not None:
+            self.add_embedding_sample(duplicate_id, embedding)
+            self.touch(duplicate_id, now)
+            print(f"[UserLibrary] 阻止重复注册：复用{self.display_label(duplicate_id)}({duplicate_id})，distance={duplicate_distance:.4f}")
+            return duplicate_id
 
         if len(self.users) >= MAX_LIBRARY_SIZE:
             self._evict_oldest()
@@ -566,13 +601,13 @@ class EnrollmentTracker:
         self._decided = False  # 这个session是否已经尝试过匹配/注册，避免重复触发
 
     def update(self, identity_version, primary_user_detected, m_channel, now):
-        # 2026-07新增诊断打印：30s+M2门槛判定不到的常见原因之一是"计时器一直被
-        # 重置，从来没攒够30秒"——如果不打印出来，用户完全没法判断是这个原因还是
+        # 2026-07新增诊断打印：10s+M2门槛判定不到的常见原因之一是"计时器一直被
+        # 重置，从来没攒够10秒"——如果不打印出来，用户完全没法判断是这个原因还是
         # 别的原因(比如注册时的质量门槛没过)。只在"已经攒了一段时间(>2秒，避免
         # 正常的短暂抖动也刷屏)的会话被清零"时才打印，不是每次都打印。
         if not primary_user_detected:
             if self._session_start is not None and now - self._session_start > 2.0:
-                print(f"[EnrollmentTracker] 主用户丢失，30s连续计时清零"
+                print(f"[EnrollmentTracker] 主用户丢失，10s连续计时清零"
                       f"(之前已持续{now - self._session_start:.1f}s，"
                       f"reached_m2={self._reached_m2})")
             self._session_identity_version = None
@@ -584,9 +619,9 @@ class EnrollmentTracker:
         if identity_version != self._session_identity_version:
             if self._session_start is not None and now - self._session_start > 2.0:
                 print(f"[EnrollmentTracker] 主用户身份(identity_version)变化，"
-                      f"30s连续计时重新开始(之前已持续{now - self._session_start:.1f}s，"
+                      f"10s连续计时重新开始(之前已持续{now - self._session_start:.1f}s，"
                       f"reached_m2={self._reached_m2})——如果这个提示频繁出现，说明"
-                      f"主用户追踪不够稳定(短暂丢失/重新捕获)，计时器一直攒不够30秒，"
+                      f"主用户追踪不够稳定(短暂丢失/重新捕获)，计时器一直攒不够10秒，"
                       f"见PrimaryUserTracker.LOST_TOLERANCE_SECONDS")
             self._session_identity_version = identity_version
             self._session_start = now

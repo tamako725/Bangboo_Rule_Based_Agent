@@ -92,6 +92,7 @@ except ImportError:
 
 import line_b_dev as lb
 import user_library
+from realtime_face_identifier import InsightFaceIdentifier
 from decision_engine import (
     ACTION_NAMES, RuleBasedDecisionEngine,
     E_BASELINE, U_BASELINE, I_BASELINE,
@@ -193,6 +194,7 @@ class AudioStateReader:
         self._path = path
         self._last_state = dict(DEFAULT_AUDIO_STATE)
         self._last_seen_counters = {key: 0 for key in EVENT_COUNTER_KEYS}
+        self._last_service = {"status": "starting", "error": "", "heartbeat_at": 0.0}
 
     def read(self):
         """
@@ -210,6 +212,10 @@ class AudioStateReader:
         except (FileNotFoundError, json.JSONDecodeError, KeyError):
             return dict(self._last_state), events
 
+        service = payload.get("service")
+        if isinstance(service, dict):
+            self._last_service = dict(service)
+
         for key in EVENT_COUNTER_KEYS:
             current_count = counters.get(key, 0)
             if current_count > self._last_seen_counters[key]:
@@ -218,6 +224,14 @@ class AudioStateReader:
 
         self._last_state = state
         return dict(state), events
+
+    def service_health(self):
+        service = dict(self._last_service)
+        heartbeat = float(service.get("heartbeat_at") or 0.0)
+        if heartbeat and time.time() - heartbeat > 5.0:
+            service["status"] = "disconnected"
+            service["error"] = "audio subprocess heartbeat timed out"
+        return service
 
 
 class DLineStateReader:
@@ -624,7 +638,7 @@ def main():
     # 关掉时UserLibrary内部所有方法短路成空操作，下面这些对象照常创建但不产生
     # 任何开销/文件IO，不需要额外加if判断。 ----------
     user_lib = user_library.UserLibrary()
-    face_identifier = lb.FaceIdentifier(user_lib)
+    face_identifier = InsightFaceIdentifier(user_lib)
     enrollment_tracker = user_library.EnrollmentTracker()
 
     decision_engine = RuleBasedDecisionEngine()
@@ -670,6 +684,7 @@ def main():
     except KeyboardInterrupt:
         print("\n检测到 Ctrl+C，正在退出...")
     finally:
+        face_identifier.close()
         print("正在关闭音频/触觉子进程...")
         for proc in (audio_process, dline_process):
             if proc is None:
@@ -909,6 +924,7 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
 
         # ---------- 决策引擎：喂入VisionState + 真实的AudioState(C线) + TouchState/SafetyState(D线) ----------
         audio_state, audio_events = audio_reader.read()
+        audio_service = audio_reader.service_health()
         dline_touch_state, safety_state, physical_state = dline_reader.read()
         keyboard_touch_state = keyboard_touch.read(now)
         touch_state = merge_touch_state(dline_touch_state, keyboard_touch_state)
@@ -943,7 +959,7 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
         )
 
         # ---------- B.11(可选)：用户库 —— 已识别用户在M2时更新"最近交互时间"，
-        # 未识别用户满足"连续30s主用户+期间进过M2"门槛后尝试匹配/注册。
+        # 未识别用户满足"连续10s主用户+期间进过M2"门槛后尝试匹配/注册。
         # user_library.FACE_ID_ENABLED=False时，下面这些调用全部短路成空操作，
         # 见user_library.py模块文档。 ----------
         enrollment_tracker.update(tracker.identity_version, primary_user is not None,
@@ -953,9 +969,11 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
             if primary_user is not None:
                 user_lib.touch(face_identifier.recognized_user_id, now)
                 if face_identifier.last_embedding is not None:
-                    user_lib.add_embedding_sample(
-                        face_identifier.recognized_user_id, face_identifier.last_embedding
-                    )
+                    if user_library.AUTO_UPDATE_RECOGNIZED_EMBEDDINGS:
+                        user_lib.add_embedding_sample(
+                            face_identifier.recognized_user_id, face_identifier.last_embedding
+                        )
+                    face_identifier.last_embedding = None
 
                 # ---------- B.12(可选)：友好度打分 —— 在"已识别用户+这一帧仍被
                 # 追踪为primary_user"下生效，不是随便检测到人脸/手势就计分，避免
@@ -1007,7 +1025,7 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
         else:
             prev_friendliness_time = None
             prev_friendliness_user_id = None
-        # 2026-07新增诊断：满足30s+M2门槛后，如果卡在质量门槛/embedding还没算出来，
+        # 2026-07新增诊断：满足10s+M2门槛后，如果卡在质量门槛/embedding还没算出来，
         # 之前是完全静默地每帧重试、什么都不打印，用户没法判断到底卡在哪一步。
         # 这里记一个原因，跟其余状态一起在下面的1Hz节流打印块里输出。
         enrollment_blocked_reason = None
@@ -1021,13 +1039,15 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
                     user_lib.touch(matched_user_id, now)
                     face_identifier.recognized_user_id = matched_user_id
                 else:
-                    user_lib.enroll(
+                    enrolled_user_id = user_lib.enroll(
                         face_identifier.last_embedding, face_identifier.last_face_crop, now
                     )
+                    if enrolled_user_id is not None:
+                        face_identifier.recognized_user_id = enrolled_user_id
                 enrollment_tracker.mark_decided()
             else:
                 enrollment_blocked_reason = (
-                    f"已满足30s+M2门槛，但暂缓注册: face_area_ratio={face_area_ratio:.4f}"
+                    f"已满足10s+M2门槛，但暂缓注册: face_area_ratio={face_area_ratio:.4f}"
                     f"(需要>{user_library.MIN_FACE_AREA_RATIO_FOR_ENROLLMENT}，"
                     f"quality_ok={quality_ok}) "
                     f"last_embedding_available={face_identifier.last_embedding is not None}"
@@ -1139,7 +1159,8 @@ def _run_loop(cap, yolo_worker, tracker, emotion_recognizer, eye_contact_detecto
         line4 = (f"speech_detected={audio_state['speech_detected']}  "
                  f"keyword={audio_state['keyword']}  "
                  f"semantic_intent={audio_state['semantic_intent']}  "
-                 f"speech_emotion={audio_state['speech_emotion']}")
+                 f"speech_emotion={audio_state['speech_emotion']}  "
+                 f"audio_service={audio_service.get('status', 'unknown')}")
         # ASR转写文本，放在speech那一行下面，方便对照keyword/semantic_intent是从
         # 哪句话判断出来的。文本可能很长，截断显示避免挤占后面的行。
         raw_asr_text = audio_state.get("asr_text") or ""
