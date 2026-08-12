@@ -425,6 +425,7 @@ class ActionMotionLibrary:
         self._phase = "static"        # entry / single / loop / exit / static / to_half_awake
         self._phase_start = 0.0
         self._transition = None
+        self._wake_exit_hold = False  # 睡觉唤醒时只播半梦半醒渐出，目标未释放前保持末帧
 
         self._blend_from = NEUTRAL_POSE.copy()
         self._blend_start = -1e9
@@ -651,18 +652,28 @@ class ActionMotionLibrary:
             self._phase = "single" if motion.is_single else "entry"
         self._phase_start = t
         self._transition = None
+        self._wake_exit_hold = False
+
+    def _begin_sleep_wake_exit(self, t):
+        """跳过睡觉渐出和半梦半醒渐入/循环，直接播放半梦半醒渐出。"""
+        self._begin_blend(t, self._blend_seconds)
+        self._active_code = HALF_AWAKE_CODE
+        self._phase = "exit"
+        self._phase_start = t
+        self._transition = None
+        self._wake_exit_hold = True
 
     def _begin_half_awake_to_sleep_loop(self, t):
-        """从睡觉 loop 中选择与当前头部 pitch 最接近的帧直接切入。"""
+        """从睡觉 loop 中选择与当前七关节姿态最接近的帧直接切入。"""
         sleep_motion = self._motions[SLEEP_CODE]
         sleep_loop = sleep_motion.loop
-        current_pitch = self._last_targets[0]
         start = sleep_loop.loop_crop_start
         end = sleep_loop.loop_crop_end
         candidates = sleep_loop.frames[start:end]
         if len(candidates) == 0:
             candidates = sleep_loop.frames[start:start + 1]
-        frame_offset = int(np.argmin(np.abs(candidates[:, 0] - current_pitch)))
+        distances = np.sum((candidates - self._last_targets[None, :]) ** 2, axis=1)
+        frame_offset = int(np.argmin(distances))
         matched_frame = start + frame_offset
 
         # loop.sample() 的 t=0 从 loop_crop_start 开始；反推 phase_start，
@@ -673,6 +684,7 @@ class ActionMotionLibrary:
         self._phase = "loop"
         self._phase_start = t - elapsed
         self._transition = None
+        self._wake_exit_hold = False
 
     def _finish_single_and_return_idle(self, t):
         self._suppressed_single_code = self._active_code
@@ -682,6 +694,9 @@ class ActionMotionLibrary:
 
     def _on_new_target(self, t):
         code = self._target_code
+        if code in URGENT_CODES:
+            self._start_action(code, t)
+            return
         if self._phase == TO_HALF_AWAKE_PHASE:
             if code == HALF_AWAKE_CODE:
                 return
@@ -699,8 +714,13 @@ class ActionMotionLibrary:
                 return
             self._start_action(code, t)
             return
+        if self._active_code == SLEEP_CODE and code == HALF_AWAKE_CODE:
+            self._begin_sleep_wake_exit(t)
+            return
         if code == self._active_code:
             if self._phase == "exit":
+                if self._wake_exit_hold:
+                    return
                 # 渐出到一半决策又变回来了：取消渐出，重新渐入
                 self._start_action(code, t)
             return
@@ -753,6 +773,11 @@ class ActionMotionLibrary:
         # exit相位
         if dt < motion.exit.duration:
             return motion.exit.sample(dt)
+        if self._wake_exit_hold and self._target_code == HALF_AWAKE_CODE:
+            return motion.exit.frames[-1]
+        if self._active_code == HALF_AWAKE_CODE and self._target_code == SLEEP_CODE:
+            self._begin_half_awake_to_sleep_loop(t)
+            return self._phase_output(t)
         # 渐出播完 -> 正式切到最新目标
         self._start_action(self._target_code, t)
         return self._phase_output(t)

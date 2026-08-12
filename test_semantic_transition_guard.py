@@ -6,6 +6,7 @@ from decision_engine import (
     COOLDOWN_BRIDGE_ACTION_CODE,
     SemanticTransitionGuard,
     SLEEP_ACTION_CODE,
+    SLEEP_WAKE_EXIT_DURATION_SECONDS,
     WAKE_BRIDGE_ACTION_CODE,
 )
 
@@ -43,11 +44,11 @@ def run_pipeline(source_code, desired_at, seconds):
 
 
 class SemanticTransitionGuardTests(unittest.TestCase):
-    def test_sleep_to_e1_i1_uses_full_wake_bridge(self):
+    def test_sleep_to_e1_i1_uses_only_half_awake_exit(self):
         changes = run_pipeline(
             SLEEP_ACTION_CODE,
             lambda _now: HIGH_ACTION_CODE,
-            seconds=ACTION_DURATIONS[WAKE_BRIDGE_ACTION_CODE] + 4.0,
+            seconds=SLEEP_WAKE_EXIT_DURATION_SECONDS + 4.0,
         )
 
         self.assertEqual(
@@ -56,27 +57,28 @@ class SemanticTransitionGuardTests(unittest.TestCase):
         )
         wake_time = changes[0][0]
         high_time = changes[1][0]
+        self.assertEqual(wake_time, 0.0)
         self.assertGreaterEqual(
             high_time - wake_time,
-            ACTION_DURATIONS[WAKE_BRIDGE_ACTION_CODE],
+            SLEEP_WAKE_EXIT_DURATION_SECONDS,
         )
 
-    def test_first_low_action_after_sleep_counts_as_wake_bridge(self):
+    def test_short_low_wake_target_is_latched_behind_half_awake_exit(self):
         changes = run_pipeline(
             SLEEP_ACTION_CODE,
             lambda now: LOW_WAKE_ACTION_CODE if now == 0.0 else HIGH_ACTION_CODE,
-            seconds=4.0,
+            seconds=SLEEP_WAKE_EXIT_DURATION_SECONDS + 4.0,
         )
 
         self.assertEqual(
-            [code for _time, code in changes],
-            [LOW_WAKE_ACTION_CODE, HIGH_ACTION_CODE],
+            [code for _time, code in changes[:2]],
+            [WAKE_BRIDGE_ACTION_CODE, LOW_WAKE_ACTION_CODE],
         )
-        low_time = changes[0][0]
-        high_time = changes[1][0]
+        wake_time = changes[0][0]
+        low_time = changes[1][0]
         self.assertGreaterEqual(
-            high_time - low_time,
-            ACTION_DURATIONS[LOW_WAKE_ACTION_CODE],
+            low_time - wake_time,
+            SLEEP_WAKE_EXIT_DURATION_SECONDS,
         )
 
     def test_high_excitation_to_sleep_uses_quiet_companion(self):

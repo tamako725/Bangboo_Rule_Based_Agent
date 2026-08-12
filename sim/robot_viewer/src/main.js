@@ -4,12 +4,24 @@ import URDFLoader from 'urdf-loader';
 import { FaceDisplay } from './motion/FaceDisplay.js';
 import { configureExpressionMapping } from './motion/FaceTimeline.js';
 
+// 运动服务继续输出旧 canonical 名称；仅在渲染边界适配新 URDF 的原生关节名。
+const URDF_JOINT_NAMES = Object.freeze({
+    pitch_link: 'neck_pitch_1',
+    roll_link: 'neck_row_2',
+    yaw_link: 'neck_yaw_3',
+    leftear_pitch_link: 'ear_left_pitch_7',
+    leftear_roll_link: 'ear_left_row_6',
+    rightear_pitch_link: 'ear_right_pitch4',
+    rightear_roll_link: 'ear_right_row_5',
+});
+const MODEL_GROUND_Y = -0.193;
+
 class BangbooViewer {
     constructor() {
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x111318);
         this.camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
-        this.camera.position.set(0.55, 0.35, 0.55);
+        this.camera.position.set(0.5, 0.28, -0.72);
         this.renderer = new THREE.WebGLRenderer({ antialias: true });
         this.renderer.setPixelRatio(devicePixelRatio);
         this.renderer.setSize(innerWidth, innerHeight);
@@ -17,7 +29,7 @@ class BangbooViewer {
         this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         document.body.append(this.renderer.domElement);
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-        this.controls.target.set(0, 0.08, 0);
+        this.controls.target.set(0, 0.07, 0);
         this.controls.enableDamping = true;
         this.robot = null;
         this.faceDisplay = null;
@@ -39,6 +51,7 @@ class BangbooViewer {
 
     setupScene() {
         this.grid = new THREE.GridHelper(1, 20, 0x576070, 0x303744);
+        this.grid.position.y = MODEL_GROUND_Y;
         this.scene.add(this.grid);
         this.axes = new THREE.AxesHelper(0.16);
         this.axes.visible = false;
@@ -51,6 +64,7 @@ class BangbooViewer {
         this.scene.add(this.keyLight);
         this.ground = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShadowMaterial({ opacity: 0.2 }));
         this.ground.rotation.x = -Math.PI / 2;
+        this.ground.position.y = MODEL_GROUND_Y;
         this.ground.receiveShadow = true;
         this.scene.add(this.ground);
     }
@@ -139,7 +153,10 @@ class BangbooViewer {
         this.requestInFlight = true;
         try {
             const state = await this.fetchJSON('/api/motion');
-            state.joint_names.forEach((name, index) => this.robot.joints[name]?.setJointValue(state.targets[index]));
+            state.joint_names.forEach((name, index) => {
+                const urdfJointName = URDF_JOINT_NAMES[name] ?? name;
+                this.robot.joints[urdfJointName]?.setJointValue(state.targets[index]);
+            });
             const faceActionCode = state.phase === 'to_half_awake'
                 ? state.target_code
                 : state.active_code;
@@ -215,7 +232,8 @@ class BangbooViewer {
             return;
         }
         this.faceTargetOverlay.visible = true;
-        this.faceTargetOverlay.position.set(target[0], target[1], target[2]);
+        // 后端目标仍使用旧坐标（+X 前、+Y 左、+Z 上）；新 URDF 为 +Y 前、-X 左。
+        this.faceTargetOverlay.position.set(-target[1], target[0], target[2]);
         const color = manual ? 0xffd45a : 0x55eaff;
         this.faceTargetOverlay.children.forEach((item) => item.material?.color?.setHex(color));
     }

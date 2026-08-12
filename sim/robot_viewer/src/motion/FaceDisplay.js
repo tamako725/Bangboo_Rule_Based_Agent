@@ -11,10 +11,10 @@ import {
 const FACE_SCREEN_WIDTH = 0.148;
 // 物理屏幕和 Canvas 必须使用同一宽高比，避免图元在三维屏上再次拉伸。
 const FACE_SCREEN_HEIGHT = FACE_SCREEN_WIDTH * FACE_CANVAS.height / FACE_CANVAS.width;
-const FACE_SCREEN_CENTER = [0.085, 0.0, 0.050 - FACE_SCREEN_WIDTH / 2 + 0.060];
-const FACE_SCREEN_Y_ROTATION = THREE.MathUtils.degToRad(-25);
+const FACE_SCREEN_CENTER = [0, 0.112, 0.005];
+const FACE_SCREEN_X_ROTATION = THREE.MathUtils.degToRad(20);
 
-/** A procedural, atomic-frame display rigidly parented to the URDF yaw_link. */
+/** A procedural, atomic-frame display rigidly parented to the new URDF neck_yaw_3 link. */
 export class FaceDisplay {
     constructor(model) {
         this.model = model;
@@ -36,17 +36,17 @@ export class FaceDisplay {
     }
 
     async attach() {
-        const yawLink = this.model.getLink?.('yaw_link')?.threeObject || this.model.links?.yaw_link;
-        if (!yawLink) throw new Error('未找到 yaw_link，无法挂载面部屏幕');
+        const yawLink = this.model.getLink?.('neck_yaw_3')?.threeObject || this.model.links?.neck_yaw_3;
+        if (!yawLink) throw new Error('未找到 neck_yaw_3，无法挂载面部屏幕');
 
         this.mount = new THREE.Group();
         this.mount.name = 'BangbooFaceDisplay';
         this.mount.position.set(...FACE_SCREEN_CENTER);
-        this.mount.rotation.y = FACE_SCREEN_Y_ROTATION;
+        this.mount.rotation.x = FACE_SCREEN_X_ROTATION;
         yawLink.add(this.mount);
 
         const bezel = new THREE.Mesh(
-            new THREE.BoxGeometry(0.006, FACE_SCREEN_WIDTH + 0.012, FACE_SCREEN_HEIGHT + 0.012),
+            new THREE.BoxGeometry(FACE_SCREEN_WIDTH + 0.012, 0.006, FACE_SCREEN_HEIGHT + 0.012),
             new THREE.MeshStandardMaterial({ color: 0x030303, roughness: 0.35 }),
         );
         this.mount.add(bezel);
@@ -55,10 +55,10 @@ export class FaceDisplay {
         const halfWidth = FACE_SCREEN_WIDTH / 2;
         const halfHeight = FACE_SCREEN_HEIGHT / 2;
         geometry.setAttribute('position', new THREE.Float32BufferAttribute([
-            0.0035, -halfWidth, -halfHeight,
-            0.0035, halfWidth, -halfHeight,
-            0.0035, halfWidth, halfHeight,
-            0.0035, -halfWidth, halfHeight,
+            halfWidth, 0.0035, -halfHeight,
+            -halfWidth, 0.0035, -halfHeight,
+            -halfWidth, 0.0035, halfHeight,
+            halfWidth, 0.0035, halfHeight,
         ], 3));
         geometry.setAttribute('uv', new THREE.Float32BufferAttribute([
             0, 0, 1, 0, 1, 1, 0, 1,

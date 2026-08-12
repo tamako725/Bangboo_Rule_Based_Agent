@@ -346,6 +346,7 @@ SHAKING_RATIO_THRESHOLD = 0.6          # 窗口内"命中晃动"的拍数占比�
 # 动作切换保护参数
 ACTION_SWITCH_CONFIRM_SECONDS = 0.6   # 同/低优先级动作，duration播完之后，新状态还要再稳定这么久才确认切换
 M2_CONFIRM_SECONDS = 0.5   # M2的强/弱信号必须连续满足这么久，才真正判定进入M2
+M1_MAX_DURATION_SECONDS = 20.0   # M1连续主动注意窗口；M2/M3会把窗口刷新到当前时刻
 
 # 每个动作的执行时长(秒)。大部分仍是占位值3秒；已有明确动画时长的动作可在这里
 # 单独校准，后续替换资产时直接改对应数字即可，不用动其他代码。
@@ -378,7 +379,7 @@ ACTION_DURATIONS = {
     "M3U1I1E1": 3.0,  # 慌张被摸
     "M4U0I0E0": 3.0,  # 睡觉
     "M4U0I0E1": 3.0,  # 待机
-    "M4U0I1E0": 8.0,  # 半梦半醒：覆盖睡觉渐出、完整渐入，并进入一段稳定循环
+    "M4U0I1E0": 8.0,  # 入睡门控用半梦半醒：完整渐入，并进入一段稳定循环
     "M4U0I1E1": 3.0,  # 安静陪伴
     "M4U1I0E0": 3.0,  # 厌倦休息
     "M4U1I0E1": 3.0,  # 不安待机
@@ -404,24 +405,37 @@ PRIORITY = {
 # 睡眠语义桥接：正常交互不能从睡觉直接进入E1+I1，也不能从高兴奋动作直接睡觉。
 # 桥接动作时长直接复用ACTION_DURATIONS，动画时长调整后规则会自动跟随。
 SLEEP_ACTION_CODE = "M4U0I0E0"
+IDLE_ACTION_CODE = "M4U0I0E1"
 WAKE_BRIDGE_ACTION_CODE = "M4U0I1E0"       # 半梦半醒：低兴奋唤醒
 COOLDOWN_BRIDGE_ACTION_CODE = "M4U0I1E1"   # 安静陪伴：入睡前降温
 URGENT_ACTION_CODES = ("SAFETY_OVERRIDE", "COMMAND_STOP")
+# 睡觉被语音/触摸唤醒时只播放半梦半醒的287~354帧渐出段。
+# 该BVH共68帧、约24fps；不能改ACTION_DURATIONS中的8秒，因为入睡门控仍需完整半梦半醒。
+SLEEP_WAKE_EXIT_DURATION_SECONDS = 2.833356
 
 # ---------- M4空闲随机切换(展示功能) ----------
 M4_IDLE_CYCLE_MIN_LOOPS = 15   # 重新掷骰子前，当前动作至少要完整循环这么多次(随机范围下限)
 M4_IDLE_CYCLE_MAX_LOOPS = 25   # 随机范围上限
-M4_IDLE_CYCLE_WEIGHTS = {
-    "M4U0I0E0": 0.05,  # 睡觉(压到封顶5%，且进入M4头3分钟内额外完全排除，见M4_SLEEP_SUPPRESS_SECONDS)
-    "M4U0I0E1": 0.55,  # 待机(大幅提升，作为M4期间最主要的默认状态)
+M4_SLEEP_WEIGHT = 0.40
+M4_NON_SLEEP_RELATIVE_WEIGHTS = {
+    "M4U0I0E1": 0.55,  # 待机
     "M4U0I1E0": 0.08,  # 半梦半醒
     "M4U0I1E1": 0.12,  # 安静陪伴
     "M4U1I0E0": 0.06,  # 厌倦休息
     "M4U1I0E1": 0.06,  # 不安待机
     "M4U1I1E0": 0.04,  # 装睡偷看
-    "M4U1I1E1": 0.04,  # 犹豫陪伴
+    "M4U1I1E1": 0.01,  # 犹豫陪伴
 }
-M4_SLEEP_SUPPRESS_SECONDS = 180.0
+_M4_NON_SLEEP_TOTAL = sum(M4_NON_SLEEP_RELATIVE_WEIGHTS.values())
+M4_IDLE_CYCLE_WEIGHTS = {
+    SLEEP_ACTION_CODE: M4_SLEEP_WEIGHT,
+    **{
+        code: weight / _M4_NON_SLEEP_TOTAL * (1.0 - M4_SLEEP_WEIGHT)
+        for code, weight in M4_NON_SLEEP_RELATIVE_WEIGHTS.items()
+    },
+}
+M4_SLEEP_SUPPRESS_SECONDS = 40.0
+M4_SLEEP_GATE_IDLE_PROBABILITY = 0.50
 
 # 32种动作母型的中文名称(来自产品文档)
 ACTION_NAMES = {
@@ -1256,6 +1270,57 @@ class MResolver:
         return weak_cue
 
 
+class M1DurationLimiter:
+    """
+    把M1限制在20秒互动窗口内。M2/M3持续期间每帧把窗口刷新到当前时刻；
+    超时后持续存在的同一M1信号不能立刻重新触发，必须先出现M2/M3，或者原始
+    M判断自然回到M4（例如人物离开），或者发生一次新的目光对视上升沿后才能
+    重新武装。持续为True的旧对视不算新条件，避免绕过20秒上限。
+    """
+
+    def __init__(self):
+        self.window_started_at = None
+        self.timed_out = False
+
+    def update(self, m, reason, now, rearm_on_m4=True,
+               rearm_on_eye_contact=False):
+        rearmed_by_eye_contact = self.timed_out and rearm_on_eye_contact
+        if rearmed_by_eye_contact:
+            self.window_started_at = None
+            self.timed_out = False
+
+        if m in ("M2", "M3"):
+            self.window_started_at = now
+            self.timed_out = False
+            return m, reason, False
+
+        if m == "M4":
+            if rearm_on_m4:
+                self.window_started_at = None
+                self.timed_out = False
+            return m, reason, False
+
+        if m != "M1":
+            return m, reason, False
+
+        if self.timed_out:
+            return (
+                "M4",
+                "M1已超时锁定，等待M2/M3、人物重新出现或新的目光对视",
+                False,
+            )
+
+        if self.window_started_at is None:
+            self.window_started_at = now
+        if now - self.window_started_at < M1_MAX_DURATION_SECONDS:
+            if rearmed_by_eye_contact:
+                reason = "新的目光对视，解除M1超时锁定"
+            return m, reason, False
+
+        self.timed_out = True
+        return "M4", "M1持续时间达到20秒，进入M4", True
+
+
 def build_action_code(m, eui_bits):
     """把 M + (E_bit,U_bit,I_bit) 拼成动作编码字符串，比如"M2U0I1E1"。
     SAFETY_OVERRIDE/COMMAND_STOP这两个特殊通道不参与EUI，直接原样返回"""
@@ -1266,11 +1331,9 @@ def build_action_code(m, eui_bits):
 
 class M4IdleCycler:
     """
-    M4期间按权重在八个子状态间轮换；进入M4后的前
-    M4_SLEEP_SUPPRESS_SECONDS秒不随机选中睡觉。
-
-    输出随后经过SemanticTransitionGuard，因此睡眠相关的随机切换仍受唤醒和
-    入睡降温桥接约束。离开M4时，计时和随机状态整体重置。
+    M4期间按权重在八个子状态间轮换。进入M4后的前40秒排除睡眠；之后睡眠
+    候选占40%。抽中睡眠候选时先完整播放半梦半醒，再以50/50进入待机或睡觉。
+    真正进入睡觉后保持锁存，直到语音、触摸或紧急输入让M离开M4。
     """
 
     def __init__(self):
@@ -1279,6 +1342,10 @@ class M4IdleCycler:
         self.cycle_started_at = None    # 当前选中的动作从什么时候开始算循环次数
         self.current_override_code = None
         self.loops_target = None        # 这一轮需要循环满几次才重新掷骰子(随机数，每次重掷后重新抽一次)
+        self.sleep_gate_pending = False
+        self.sleep_gate_requested_at = None
+        self.sleep_bridge_started_at = None
+        self.sleep_latched = False
 
     def reset(self):
         self.m4_entered_at = None
@@ -1286,6 +1353,10 @@ class M4IdleCycler:
         self.cycle_started_at = None
         self.current_override_code = None
         self.loops_target = None
+        self.sleep_gate_pending = False
+        self.sleep_gate_requested_at = None
+        self.sleep_bridge_started_at = None
+        self.sleep_latched = False
 
     def _sleep_suppressed(self, now):
         return (
@@ -1293,13 +1364,51 @@ class M4IdleCycler:
             and now - self.m4_entered_at < M4_SLEEP_SUPPRESS_SECONDS
         )
 
-    def _reroll(self, now):
-        exclude = {"M4U0I0E0"} if self._sleep_suppressed(now) else set()
-        self.current_override_code = _weighted_random_choice_excluding(M4_IDLE_CYCLE_WEIGHTS, exclude)
+    def _start_regular_cycle(self, code, now):
+        self.current_override_code = code
         self.cycle_started_at = now
         self.loops_target = random.randint(M4_IDLE_CYCLE_MIN_LOOPS, M4_IDLE_CYCLE_MAX_LOOPS)
 
-    def update(self, m, natural_code, now):
+    def _start_sleep_gate(self, now):
+        self.current_override_code = WAKE_BRIDGE_ACTION_CODE
+        self.cycle_started_at = now
+        self.loops_target = None
+        self.sleep_gate_pending = True
+        self.sleep_gate_requested_at = now
+        self.sleep_bridge_started_at = None
+
+    def _reroll(self, now):
+        exclude = {"M4U0I0E0"} if self._sleep_suppressed(now) else set()
+        selected = _weighted_random_choice_excluding(M4_IDLE_CYCLE_WEIGHTS, exclude)
+        if selected == SLEEP_ACTION_CODE:
+            self._start_sleep_gate(now)
+        else:
+            self._start_regular_cycle(selected, now)
+
+    def _update_sleep_gate(self, now, active_code, active_started_at):
+        if active_code != WAKE_BRIDGE_ACTION_CODE or active_started_at is None:
+            return WAKE_BRIDGE_ACTION_CODE
+
+        actual_start = max(float(active_started_at), float(self.sleep_gate_requested_at))
+        if self.sleep_bridge_started_at is None:
+            self.sleep_bridge_started_at = actual_start
+        if now - self.sleep_bridge_started_at < _duration_of(WAKE_BRIDGE_ACTION_CODE):
+            return WAKE_BRIDGE_ACTION_CODE
+
+        self.sleep_gate_pending = False
+        self.sleep_gate_requested_at = None
+        self.sleep_bridge_started_at = None
+        if random.random() < M4_SLEEP_GATE_IDLE_PROBABILITY:
+            self._start_regular_cycle(IDLE_ACTION_CODE, now)
+            return IDLE_ACTION_CODE
+
+        self.current_override_code = SLEEP_ACTION_CODE
+        self.cycle_started_at = now
+        self.loops_target = None
+        self.sleep_latched = True
+        return SLEEP_ACTION_CODE
+
+    def update(self, m, natural_code, now, active_code=None, active_started_at=None):
         """
         m: 这一刻resolve出来的M
         natural_code: EUI位算出来的原始动作编码，M4期间会被这里的随机结果整体覆盖
@@ -1312,6 +1421,12 @@ class M4IdleCycler:
         if self.m4_entered_at is None:
             self.m4_entered_at = now
 
+        if self.sleep_latched:
+            return SLEEP_ACTION_CODE
+
+        if self.sleep_gate_pending:
+            return self._update_sleep_gate(now, active_code, active_started_at)
+
         if not self.cycling_active:
             self.cycling_active = True
             self._reroll(now)
@@ -1319,7 +1434,7 @@ class M4IdleCycler:
 
         current_duration = _duration_of(self.current_override_code)
         loops_elapsed = (now - self.cycle_started_at) / current_duration if current_duration > 0 else 0
-        if loops_elapsed >= self.loops_target:
+        if self.loops_target is not None and loops_elapsed >= self.loops_target:
             self._reroll(now)
 
         return self.current_override_code
@@ -1334,9 +1449,8 @@ class SemanticTransitionGuard:
     """
     在自然目标和ActionSelector之间插入两条语义约束：
 
-    1. 离开睡觉后，必须完整经过一个非E1+I1动作，才能进入E1+I1。
-       如果第一个目标已经是E1+I1，则插入“半梦半醒”；否则第一个低兴奋目标
-       本身就是唤醒动作，并被保持一个完整配置时长。
+    1. 语音或触摸唤醒时直接播放“半梦半醒”的渐出段，并锁存唤醒瞬间对应
+       的M2/M3目标，避免短输入在渐出期间消失。
     2. 高兴奋动作不能直接进入睡觉，先插入“安静陪伴”。安静陪伴到睡觉是
        同优先级切换，ActionSelector会保证它完整播放到下一循环边界。
 
@@ -1347,34 +1461,41 @@ class SemanticTransitionGuard:
         self._mode = None
         self._bridge_code = None
         self._bridge_started_at = None
+        self._bridge_duration = None
+        self._target_code = None
 
     def reset(self):
         self._mode = None
         self._bridge_code = None
         self._bridge_started_at = None
+        self._bridge_duration = None
+        self._target_code = None
 
-    def _start(self, mode, bridge_code):
+    def _start(self, mode, bridge_code, target_code=None, bridge_duration=None):
         self._mode = mode
         self._bridge_code = bridge_code
         self._bridge_started_at = None
+        self._bridge_duration = bridge_duration
+        self._target_code = target_code
 
-    def _update_wake_bridge(self, current_code, desired_code, current_started_at, now):
-        if desired_code == SLEEP_ACTION_CODE:
-            self.reset()
-            return desired_code
-
+    def _update_wake_bridge(self, current_code, current_started_at, now):
         if current_code != self._bridge_code:
             return self._bridge_code
 
-        if self._bridge_started_at is None:
+        if self._bridge_started_at is None or self._bridge_started_at != current_started_at:
             self._bridge_started_at = current_started_at
 
-        bridge_duration = _duration_of(self._bridge_code)
+        bridge_duration = (
+            self._bridge_duration
+            if self._bridge_duration is not None
+            else _duration_of(self._bridge_code)
+        )
         if now - self._bridge_started_at < bridge_duration:
             return self._bridge_code
 
+        target_code = self._target_code
         self.reset()
-        return desired_code
+        return target_code
 
     def _update_cooldown_bridge(self, current_code, desired_code):
         if desired_code != SLEEP_ACTION_CODE:
@@ -1395,18 +1516,16 @@ class SemanticTransitionGuard:
             return desired_code
 
         if self._mode == "wake":
-            return self._update_wake_bridge(current_code, desired_code, current_started_at, now)
+            return self._update_wake_bridge(current_code, current_started_at, now)
         if self._mode == "cooldown":
             return self._update_cooldown_bridge(current_code, desired_code)
 
         if current_code == SLEEP_ACTION_CODE and desired_code != SLEEP_ACTION_CODE:
-            bridge_code = (
-                WAKE_BRIDGE_ACTION_CODE
-                if _is_e1_i1_action(desired_code)
-                else desired_code
+            self._start(
+                "wake", WAKE_BRIDGE_ACTION_CODE, desired_code,
+                bridge_duration=SLEEP_WAKE_EXIT_DURATION_SECONDS,
             )
-            self._start("wake", bridge_code)
-            return bridge_code
+            return WAKE_BRIDGE_ACTION_CODE
 
         current_is_high_excitation = (
             _is_e1_i1_action(current_code)
@@ -1440,12 +1559,28 @@ class ActionSelector:
             m = code.split("U")[0]
         return PRIORITY.get(m, PRIORITY["M4"])
 
-    def update(self, code, now):
+    def update(self, code, now, force=False):
         if self.action_started_at is None:
             self.action_started_at = now
 
         if code == self.current_action_code:
             self.pending_code = None
+            return self._result(now)
+
+        if force:
+            self._commit(code, now)
+            return self._result(now)
+
+        direct_sleep_bridge = (
+            self.current_action_code == SLEEP_ACTION_CODE
+            and code == WAKE_BRIDGE_ACTION_CODE
+        )
+        direct_sleep_loop = (
+            self.current_action_code == WAKE_BRIDGE_ACTION_CODE
+            and code == SLEEP_ACTION_CODE
+        )
+        if direct_sleep_bridge or direct_sleep_loop:
+            self._commit(code, now)
             return self._result(now)
 
         current_priority = self._priority_of(self.current_action_code)
@@ -1500,10 +1635,12 @@ class RuleBasedDecisionEngine:
     def __init__(self):
         self.eui_engine = EUIEngine()
         self.m_resolver = MResolver()
+        self.m1_duration_limiter = M1DurationLimiter()
         self.m4_idle_cycler = M4IdleCycler()
         self.semantic_transition_guard = SemanticTransitionGuard()
         self.action_selector = ActionSelector()
         self.speech_attention_gate = SpeechAttentionGate()
+        self._prev_eye_contact = False
 
     def update(self, vision_state, audio_state, touch_state=None, safety_state=None,
                physical_state=None, events=None, now=None, friendliness_score=None):
@@ -1516,19 +1653,54 @@ class RuleBasedDecisionEngine:
         """
         now = now if now is not None else time.time()
         events = events or {}
+        sleeping = self.action_selector.current_action_code == SLEEP_ACTION_CODE
+        eye_contact = bool(vision_state.get("eye_contact", False)) if not sleeping else False
+        eye_contact_just_started = eye_contact and not self._prev_eye_contact
+        self._prev_eye_contact = eye_contact
+        decision_vision_state = {} if sleeping else vision_state
+        decision_events = dict(events)
+        if sleeping:
+            decision_events["gesture_just_detected"] = False
+            friendliness_score = None
 
         # "用户没面对机器人时，speech全部不算数"：先算出这一帧的speech_counts，
         # 再统一传给EUIEngine和MResolver，两边判定标准保持一致。见SpeechAttentionGate。
-        speech_counts = self.speech_attention_gate.update(vision_state, audio_state)
+        # 睡觉时视觉线路被决策层屏蔽，但任意speech_detected仍允许作为唤醒信号。
+        speech_counts = (
+            bool(audio_state.get("speech_detected", False))
+            if sleeping else self.speech_attention_gate.update(vision_state, audio_state)
+        )
 
-        eui_bits = self.eui_engine.update(vision_state, audio_state, events, physical_state, now,
+        eui_bits = self.eui_engine.update(decision_vision_state, audio_state, decision_events,
+                                           physical_state, now,
                                            speech_counts=speech_counts, touch_state=touch_state,
                                            friendliness_score=friendliness_score)
-        m, m_reason = self.m_resolver.resolve(vision_state, audio_state, touch_state, safety_state, events, now,
-                                               physical_state, speech_counts=speech_counts)
+        if sleeping:
+            if safety_state and safety_state.get("is_triggered"):
+                m, m_reason = "SAFETY_OVERRIDE", "safety_state.is_triggered"
+            elif decision_events.get("command_stop_just_detected"):
+                m, m_reason = "COMMAND_STOP", "command_stop_just_detected"
+            elif touch_state and touch_state.get("touch_detected"):
+                m = "M3"
+                m_reason = f"touch_detected({touch_state.get('touch_type', '?')};sleep_wake)"
+            elif audio_state.get("speech_detected", False):
+                m, m_reason = "M2", "speech_detected(sleep_wake)"
+            else:
+                m, m_reason = "M4", "睡眠锁存(视觉输入已屏蔽)"
+        else:
+            m, m_reason = self.m_resolver.resolve(
+                vision_state, audio_state, touch_state, safety_state, events, now,
+                physical_state, speech_counts=speech_counts)
 
+        m, m_reason, force_action_switch = self.m1_duration_limiter.update(
+            m, m_reason, now, rearm_on_m4=not sleeping,
+            rearm_on_eye_contact=eye_contact_just_started)
         natural_code = build_action_code(m, eui_bits)
-        final_code = self.m4_idle_cycler.update(m, natural_code, now)
+        final_code = self.m4_idle_cycler.update(
+            m, natural_code, now,
+            active_code=self.action_selector.current_action_code,
+            active_started_at=self.action_selector.action_started_at,
+        )
 
         final_code = self.semantic_transition_guard.update(
             current_code=self.action_selector.current_action_code,
@@ -1537,7 +1709,8 @@ class RuleBasedDecisionEngine:
             now=now,
         )
 
-        action = self.action_selector.update(final_code, now)
+        action = self.action_selector.update(
+            final_code, now, force=force_action_switch)
 
         return {
             "M": m,
@@ -1550,5 +1723,6 @@ class RuleBasedDecisionEngine:
             # 原样透传，供B.12友好度打分等下游消费方使用，见EUIEngine.update()里
             # fired_stimuli字段的说明。
             "fired_stimuli": eui_bits["fired_stimuli"],
+            "vision_input_suppressed": sleeping,
             **action,
         }
