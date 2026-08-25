@@ -17,6 +17,7 @@ from aiohttp import WSMsgType, web
 from funasr import AutoModel
 from silero_vad import load_silero_vad
 from keyword_normalizer import normalize_keywords
+from hotword_asr_engine import _align_floating_module_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = os.environ.get("BOMBU_VAD_TEST_HOST", "0.0.0.0")
@@ -26,6 +27,9 @@ PRE_ROLL_FRAMES = max(1, round(0.5 / (FRAME / RATE)))
 ONLINE_CACHE = Path(os.environ.get("BOMBU_STREAM_ASR_MODEL_DIR", str(Path.home() / ".cache/modelscope/hub/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online")))
 HOTWORD_CACHE = Path(os.environ.get("BOMBU_HOTWORD_ASR_MODEL_DIR", str(Path.home() / ".cache/modelscope/hub/models/iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch")))
 HOTWORDS = os.environ.get("BOMBU_ASR_HOTWORDS", "邦布 伊埃斯")
+ONLINE_DEVICE = os.environ.get("BOMBU_STREAM_ASR_DEVICE", "cpu")
+HOTWORD_DEVICE = os.environ.get("BOMBU_HOTWORD_ASR_DEVICE", "cpu")
+HOTWORD_PRECISION = os.environ.get("BOMBU_HOTWORD_ASR_PRECISION", "fp32").lower()
 STREAM_CHUNK_SAMPLES = 9600
 OUT = ROOT/"diary"/"vad_asr_calibration"
 MODELS = {"ready": False, "error": "", "vad": None, "stream_asr": None, "hotword_asr": None}
@@ -63,10 +67,17 @@ def load_models():
     for path, name in ((ONLINE_CACHE, "流式Paraformer"), (HOTWORD_CACHE, "SeACo热词")):
         if not (path / "model.pt").is_file():
             raise FileNotFoundError(f"{name}本地缓存不存在: {path}")
+    if HOTWORD_PRECISION not in {"fp32", "bf16"}:
+        raise ValueError("BOMBU_HOTWORD_ASR_PRECISION must be fp32 or bf16")
+    if HOTWORD_PRECISION == "bf16" and (not torch.cuda.is_available() or not torch.cuda.is_bf16_supported()):
+        raise RuntimeError("Configured CUDA device does not support BF16")
     MODELS["vad"] = load_silero_vad()
-    MODELS["stream_asr"] = AutoModel(model=str(ONLINE_CACHE), device="cpu", disable_update=True)
-    MODELS["hotword_asr"] = AutoModel(model=str(HOTWORD_CACHE), device="cpu", disable_update=True)
+    MODELS["stream_asr"] = AutoModel(model=str(ONLINE_CACHE), device=ONLINE_DEVICE, disable_update=True)
+    MODELS["hotword_asr"] = AutoModel(model=str(HOTWORD_CACHE), device=HOTWORD_DEVICE, disable_update=True, bf16=HOTWORD_PRECISION == "bf16")
+    if HOTWORD_PRECISION == "bf16":
+        MODELS["bf16_handles"] = _align_floating_module_inputs(MODELS["hotword_asr"].model, torch.bfloat16)
     MODELS["ready"] = True
+    print(f"[VAD-ASR-Test] online={ONLINE_DEVICE} seaco={HOTWORD_DEVICE}/{HOTWORD_PRECISION}", flush=True)
 
 def clean_paraformer_text(text):
     return str(text or "").replace(" ", "").strip()
@@ -220,12 +231,26 @@ class Session:
         self.phase="recognizing"; audio=np.concatenate(self.frames)
         await self.guide("recognizing", "切段完成，正在运行SeACo热词最终识别……")
         try:
+            if torch.cuda.is_available():
+                torch.cuda.reset_peak_memory_stats()
+                torch.cuda.synchronize()
+            asr_started = time.perf_counter()
             async with ASR_LOCK:
                 text,raw=await asyncio.to_thread(transcribe,audio)
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            asr_seconds = time.perf_counter() - asr_started
+            audio_seconds = len(audio) / RATE
+            gpu_allocated_mb = round(torch.cuda.memory_allocated() / 1024**2, 2) if torch.cuda.is_available() else 0.0
+            gpu_reserved_mb = round(torch.cuda.memory_reserved() / 1024**2, 2) if torch.cuda.is_available() else 0.0
+            gpu_peak_mb = round(torch.cuda.max_memory_allocated() / 1024**2, 2) if torch.cuda.is_available() else 0.0
+            print(f"[ASR-Metrics] audio={audio_seconds:.3f}s final={asr_seconds:.3f}s rtf={asr_seconds/max(audio_seconds, 1e-6):.4f} gpu_allocated={gpu_allocated_mb:.2f}MiB gpu_reserved={gpu_reserved_mb:.2f}MiB gpu_peak={gpu_peak_mb:.2f}MiB", flush=True)
             original_text = text
             text, keyword = normalize_keywords(text)
             self.last={"segment_id":time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6],
-                       "text":text,"asr_text_original":original_text,"raw_text":raw,"streaming_text":self.partial_text,"keyword":keyword,"duration_seconds":round(len(audio)/RATE,3),
+                       "text":text,"asr_text_original":original_text,"raw_text":raw,"streaming_text":self.partial_text,"keyword":keyword,"duration_seconds":round(audio_seconds,3),
+                       "asr_final_seconds":round(asr_seconds,4),"asr_rtf":round(asr_seconds/max(audio_seconds,1e-6),4),
+                       "gpu_allocated_mb":gpu_allocated_mb,"gpu_reserved_mb":gpu_reserved_mb,"gpu_peak_mb":gpu_peak_mb,
                        "forced_end":forced,"vad_threshold":round(self.vth,3),
                        "rms_threshold":round(self.rth,6),"noise_rms":round(self.noise,6),
                        "max_rms":round(self.maxr,6),"max_vad":round(self.maxv,4),
